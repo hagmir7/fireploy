@@ -1,0 +1,252 @@
+# Fireploy project rules
+
+Last updated: 2026-12-08.
+
+## Scope and maintenance
+
+- This file applies to the entire repository. Also read any `AGENTS.md` inside the directory being edited; `frontend/AGENTS.md` contains additional Next.js instructions.
+- Follow the user's current instructions when they change an established project decision. Update the affected rules here to reflect the accepted decision.
+- **Whenever you change any project file, update this `AGENTS.md` in the same task before finishing.** This includes code, configuration, dependencies, fonts/assets, scripts, and documentation.
+- Update the relevant sections when behavior, architecture, commands, versions, environment keys, routes, or conventions change. For changes that do not alter a rule, still add a recent-change entry.
+- Keep `Last updated` current and add one dated entry per task under `Recent changes`, with the affected files/areas, a short description, and actual validation performed. Keep the latest 10 entries; the maintained sections describe the complete current rules.
+- Keep `README.txt`, `AUTH_SETUP.txt`, `.env.example` files, and `SOURCE_CODE.txt` consistent with applicable changes. Source/configuration files are authoritative; the source bundle is a generated snapshot, not the place to implement changes.
+- This is an instruction for contributors and agents, not an automatic file watcher. Do not claim to have automatically tracked edits made outside the task.
+
+## Project structure and stack
+
+- Fireploy.com is a **free hosting platform**. Prioritize its frontend product experience: static HTML/CSS/JavaScript sites, Node.js apps (including React, Next.js and Vue.js), Laravel/WordPress backends, and MySQL/PostgreSQL databases.
+- The public homepage is the hosting product landing page, not the Django starter/API demo. Keep marketing copy, metadata, navigation and auth branding consistent in every language; do not invent uptime, customer counts, resource quotas or unsupported features.
+- The authenticated workspace currently saves project drafts on the current device, isolated by user ID. It does not deploy apps or provision databases. Keep drafts clearly labeled; do not represent previews or local records as live hosted resources.
+- Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
+
+- `backend/`: Django project `api`, starter app `main`, SQLite development database, local Python virtual environment at `backend/venv/`.
+- `frontend/`: Next.js App Router, JavaScript/JSX, Tailwind CSS, ESLint, self-hosted fonts.
+- `frontend/app/[locale]/`: locale-aware pages and root layout; `frontend/messages/`: complete English, Arabic, French, and Spanish dictionaries; `frontend/proxy.js`: public locale routing.
+- `dev.py`: standard-library launcher for both development servers.
+- `README.txt`: Windows/Linux setup, generators, general configuration, and MySQL migration notes.
+- `AUTH_SETUP.txt`: account flows, OAuth callbacks, email delivery, and deployment configuration.
+- `SOURCE_CODE.txt`: complete copy-paste source/configuration snapshot.
+- `.tools/`: ignored local tooling and temporary validation artifacts; it is not a required deployment dependency.
+
+Current pinned versions:
+
+| Component | Version/source |
+| --- | --- |
+| Python | 3.13 tested; setup supports 3.13 or 3.14 |
+| Django LTS | 5.2.20 |
+| Django REST Framework | 3.18.3 |
+| django-cors-headers | 4.9.0 |
+| python-dotenv | 1.2.4 |
+| django-allauth | 65.23.1, with `headless` and `socialaccount` extras |
+| Node.js LTS | 26.14.0, recorded in `.nvmrc` |
+| Next.js stable | 16.5.1 |
+| React / React DOM | 19.3.1 |
+| Tailwind CSS / Turbopack loader | 4.3.3 |
+| ESLint | 9.39.5, compatible with the bundled plugins' declared peers |
+| Fontsource packages | Inter, Noto Sans Arabic, Tajawal; 5.3.1 |
+
+- Check `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json` for the installed dependency declarations.
+- Keep Django and Node on supported LTS lines and Next.js on a stable release. Before a requested upgrade, verify versions from official release sources and check compatibility. Do not upgrade unrelated dependencies during another task.
+- Keep Python dependencies in `requirements.txt`. Keep npm dependency declarations and the lockfile synchronized; use `npm ci` on existing checkouts.
+
+## Development commands
+
+Run commands from the repository root unless stated otherwise.
+
+Start both servers with hot reload and combined output:
+
+```powershell
+# Windows PowerShell
+python dev.py
+```
+
+```bash
+# Linux
+python3 dev.py
+```
+
+- Frontend: `http://127.0.0.1:3000`.
+- API: `http://127.0.0.1:8000/api/`.
+- Ctrl+C stops both servers and their child processes. If either server exits, the launcher stops the other.
+- The launcher uses `backend/venv` automatically. On Windows it prefers `.tools/node-v26.14.0-win-x64/node.exe` when present, otherwise Node from `PATH`.
+- Use the same frontend hostname throughout an authentication session. Do not stop or replace a user's existing server merely to run a check.
+
+Backend setup/update, Windows:
+
+```powershell
+python -m venv backend/venv
+.\backend\venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\backend\venv\Scripts\python.exe backend/init_env.py
+.\backend\venv\Scripts\python.exe backend/manage.py migrate
+.\backend\venv\Scripts\python.exe backend/manage.py seed_demo
+```
+
+Backend setup/update, Linux:
+
+```bash
+python3 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt
+backend/venv/bin/python backend/init_env.py
+backend/venv/bin/python backend/manage.py migrate
+backend/venv/bin/python backend/manage.py seed_demo
+```
+
+Frontend setup:
+
+```powershell
+# Windows; first copy frontend/.env.example to frontend/.env.local if absent.
+npm.cmd --prefix frontend ci
+```
+
+```bash
+# Linux; first copy frontend/.env.example to frontend/.env.local if absent.
+npm --prefix frontend ci
+```
+
+Do not overwrite an existing environment file. See `README.txt` for complete first-time setup. Direct venv executable paths avoid changing PowerShell activation policy; `npm.cmd` avoids `npm.ps1` execution-policy issues.
+
+## Backend conventions
+
+- Keep Django settings and root URL configuration in `backend/api/`; put starter models, serializers, views, routers, and tests in `backend/main/`.
+- Use Django ORM and DRF serializers/ViewSets for API data. Validate inputs on the backend even when the frontend validates them.
+- Preserve the existing Django User model and user/database records. Do not replace the user model or recreate the database as a shortcut.
+- Model changes require migrations. Generate them with `manage.py makemigrations`, inspect them, include them with the change, and apply/test them as appropriate.
+- SQLite is the development default. Use the MySQL configuration documented in `README.txt` when switching databases; migrations do not transfer existing SQLite data.
+- Keep `seed_demo` repeatable. It creates/fetches the `Hello from Django` sample item.
+- Keep `CorsMiddleware` before `CommonMiddleware` and preserve the allauth account middleware.
+- `/api/health/` reports application liveness. `/api/items/` permits public reads and authenticated writes with session/CSRF protection.
+- Items are shared demo data. Add ownership rules before treating them as private user data.
+
+## Authentication and security
+
+- Use django-allauth's headless **browser** API for account lifecycle and Google/GitHub OAuth. Reuse its verification, token validation, password hashing, and rate-limit mechanisms.
+- Use server-side sessions and HTTP-only cookies. Do not store passwords, session identifiers, or OAuth secrets in browser storage or public configuration.
+- Preserve CSRF checks for every mutation, including login, signup, logout, password reset, and OAuth initiation. `frontend/lib/auth.js` obtains a fresh token from `/api/auth/options` before mutations.
+- Email verification is mandatory. Login uses email; signup does not require a username.
+- Password-reset links expire after one hour and cannot be reused after a successful password change. Password changes invalidate existing sessions.
+- Keep reset responses non-disclosing for unknown email addresses. Do not automatically link existing accounts solely because provider emails match.
+- Profile access must be enforced by backend permissions, not just frontend redirects. `/api/auth/profile` is authenticated.
+- Default email delivery is the console backend: verification/reset links print in the Django terminal. Real delivery requires SMTP configuration.
+- Keep Google/GitHub buttons disabled until credentials are configured. Handle provider cancellation, errors, pending verification, and missing-email signup completion.
+- Live OAuth verification requires valid external credentials; mocked provider tests do not prove live provider configuration.
+
+Auth API route conventions (no trailing slash):
+
+```text
+GET     /api/auth/options
+GET     /api/auth/profile
+GET     /api/auth/browser/v1/auth/session
+DELETE  /api/auth/browser/v1/auth/session
+POST    /api/auth/browser/v1/auth/signup
+POST    /api/auth/browser/v1/auth/login
+POST    /api/auth/browser/v1/auth/email/verify
+POST    /api/auth/browser/v1/auth/password/request
+POST    /api/auth/browser/v1/auth/password/reset
+POST    /api/auth/browser/v1/auth/provider/redirect
+POST    /api/auth/browser/v1/auth/provider/signup
+```
+
+- An allauth HTTP 401 response may describe a successful transition into a pending flow, such as email verification, or a logged-out session. Inspect `meta.is_authenticated`, `data.flows`, and errors rather than assuming every 401 is a failed submission.
+- Anonymous access to protected DRF profile/item writes returns HTTP 403 with the current session-auth setup.
+
+## Frontend and proxy conventions
+
+- Use App Router and `.jsx` for components/pages. Keep JavaScript; do not introduce TypeScript without a requested migration.
+- Read the relevant installed Next.js guide under `frontend/node_modules/next/dist/docs/` before editing frontend code, as required by `frontend/AGENTS.md`.
+- Keep shared auth UI in `frontend/components/`, auth helpers in `frontend/lib/auth.js`, and the public demo API helper in `frontend/lib/api.js`.
+- Auth pages: `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/complete-signup`, `/auth/callback`, `/dashboard`.
+- These are English URLs; Arabic/French/Spanish use the same paths with `/ar`, `/fr`, or `/es` prefixes.
+- Use `next/link` and App Router navigation for internal navigation. Use full browser form navigation when initiating OAuth. Do not accept unchecked external redirect targets.
+- Wrap components using `useSearchParams` in Suspense where needed for production prerendering.
+- Maintain loading, pending, error, empty, and success states; label form inputs, use appropriate autocomplete, and support keyboard navigation and mobile layouts.
+- Auth requests use same-origin `/api/auth/` paths through Next.js. Preserve cookie and CSRF transport through the proxy.
+- `DJANGO_API_ORIGIN` is the server-only proxy destination; it defaults to `http://127.0.0.1:8000`. `NEXT_PUBLIC_API_URL` is the public sample-data API base URL.
+- Preserve rewrite ordering: auth paths retain their slashless endpoints; ordinary Django API routes and OAuth callbacks use their required trailing slashes. Preserve `skipTrailingSlashRedirect` behavior to avoid redirect loops.
+- OAuth callbacks are registered at the public frontend origin, through `/accounts/google/login/callback/` and `/accounts/github/login/callback/`; see `AUTH_SETUP.txt`.
+- Trust forwarded host/protocol headers only behind a trusted proxy. Production configuration must use HTTPS, explicit host/origin allowlists, Secure cookies, and a shared rate-limit cache for multiple backend workers.
+
+## Languages and localized routing
+
+- Support exactly `en` (English), `ar` (العربية), `fr` (Français), and `es` (Español). English is the default and has **no public `/en` prefix**: `/`, `/login`, `/register`, etc.
+- Non-English examples: `/ar`, `/ar/login`, `/fr/register`, `/es/forgot-password`. Redirect explicitly requested `/en/...` URLs permanently to the clean English equivalent, retaining the query string.
+- Do not auto-redirect clean English URLs based on browser language or a stored preference. The URL determines the page language.
+- The Next.js proxy internally rewrites clean English URLs to `/en/...` under `app/[locale]`. This internal path must not leak into links, navigation, or the address bar.
+- Preserve the public host in rewrites/redirects; NextURL may normalize loopback IP addresses to `localhost`. Keep `skipProxyUrlNormalize: true` so the adapter preserves these destinations. Avoid converting internal rewrites into self-proxy requests and redirect loops.
+- Keep `/api/`, `/accounts/`, Next.js internals, and static assets outside locale routing. OAuth provider callback registrations remain unprefixed.
+- Generate local links with `localizedPath` from `frontend/lib/i18n/routing.mjs` or `useI18n().href`. Switching languages must replace an existing prefix and preserve query strings and fragments, including reset/verification keys.
+- Set the actual server-rendered `<html lang>` and `dir` in `frontend/app/[locale]/layout.jsx`: Arabic is RTL; English, French, and Spanish are LTR. Use logical alignment/spacing, and isolate emails and user-provided mixed-direction data where appropriate.
+- Put interface strings in all four `frontend/messages/*.json` files. Keep keys and interpolation placeholders aligned; do not hardcode new user-facing English strings in components.
+- Use the locale provider for translated UI, metadata, loading/success/error states, and navigation. User-authored API content is not automatically translated.
+- Auth requests send the active `Accept-Language`; the UI proxy sets the non-secret `django_language` cookie for backend messages and OAuth continuity.
+- Preserve Django's `LocaleMiddleware` after `SessionMiddleware` and before `CommonMiddleware`, the four-language allowlist, and `LANGUAGE_CODE="en"`.
+- `main.adapters.LocalizedHeadlessAdapter` prefixes allauth verification/reset links and provider-error returns for non-English requests. Keep `FRONTEND_URL` as the origin without a locale; the adapter adds the language.
+- Test default English behavior, every language, Arabic direction/mobile layout, query preservation, backend localized links, and API/OAuth exclusions when changing locale routing.
+
+## Styling and fonts
+
+- Use Tailwind CSS. Keep the `@tailwindcss/turbopack` CSS loader in `frontend/next.config.mjs` and `@import "tailwindcss"` in `frontend/app/globals.css`.
+- Preserve these exact font stacks and their ordering unless the user requests a change:
+
+```css
+--font-base: "Inter", "Noto Sans Arabic", "Roobert", "Helvetica Neue", Helvetica, Arial, sans-serif;
+--font-display: "Roobert", "Tajawal", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+```
+
+- Body text uses the base stack; headings use the display stack. Tailwind utilities are `font-base`, `font-display`, and `font-sans` (mapped to the base stack).
+- Inter, Noto Sans Arabic, and Tajawal are self-hosted through Fontsource imports in `frontend/app/[locale]/layout.jsx`. Preserve Arabic glyph coverage.
+- Roobert is referenced as a preferred family; no Roobert font file is supplied. Keep the fallbacks working and use an appropriately licensed file if one is supplied later.
+- Preserve the established slate/teal styling and responsive forms unless a redesign is requested.
+- Prefer the user's compact layout: 14px body copy, smaller headings, 24-32px main vertical padding, tight form/card spacing, and restrained container widths. Keep controls at least 40px tall; retain 16px mobile input text to avoid focus zoom. Preserve readable Arabic text and RTL behavior.
+
+## Environment files and generated files
+
+- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, and email/SMTP settings. Refer to `backend/.env.example` for exact names/defaults.
+- Frontend keys: `NEXT_PUBLIC_API_URL` and server-only `DJANGO_API_ORIGIN`; refer to `frontend/.env.example`.
+- Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
+- `backend/init_env.py` creates a random secret only when `.env` is absent. Preserve existing user values when adding missing configuration.
+- Never hand-edit dependency internals, the venv, `node_modules`, generated build output, or the SQLite file to implement a feature.
+- Do not commit local `.env` files, credentials, `venv/`, `node_modules/`, `.next/`, SQLite files, `.tools/`, or transient test artifacts.
+- When refreshing `SOURCE_CODE.txt`, include current project source/configuration and `AGENTS.md`; omit the bundle itself, local environment files, secrets, dependencies, database files, build output, and temporary tooling. Avoid recursive self-embedding.
+- Preserve the generated blocks in `frontend/AGENTS.md`; Next.js may regenerate them. Put durable project-wide rules here.
+
+## Validation and completion
+
+- Run checks appropriate to the changed behavior. Do not create tests for prose-only changes or checks that merely repeat an implementation. For documentation changes, verify links, paths, commands, and consistency.
+- Backend changes: run Django system checks and affected tests; for authentication/security changes, exercise the relevant permission, CSRF, session, reset-token, and OAuth cases.
+- Frontend changes: run ESLint and a production build as appropriate. Check visible UI behavior and responsiveness for significant form/layout changes.
+- Before broader or repeated validation, identify a new change, failure, or unresolved concern that justifies it.
+
+```powershell
+# Windows, from project root
+.\backend\venv\Scripts\python.exe backend/manage.py check
+.\backend\venv\Scripts\python.exe backend/manage.py test main
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
+```
+
+```bash
+# Linux, from project root
+backend/venv/bin/python backend/manage.py check
+backend/venv/bin/python backend/manage.py test main
+npm --prefix frontend run lint
+npm --prefix frontend test
+npm --prefix frontend run build
+```
+
+- Use the configured Node LTS for frontend checks; prepend the workspace-local Node directory to `PATH` on Windows if using that installation.
+- Existing backend coverage is in `backend/main/tests.py` and `backend/main/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
+- `frontend/tests/i18n.test.mjs` uses Node's built-in test runner to check locale URL behavior and completeness of translation dictionaries; it needs no additional test dependency.
+- `frontend/tests/hosting.test.mjs` checks supported hosting categories and validation of persisted project drafts. Browser checks of workspace controls can mock account APIs; report that distinction and never claim such checks provisioned resources or verified live authentication.
+- Never claim a test passed without running it. Distinguish tested browser flows, mocked OAuth responses, and unverified external credentials/delivery.
+- Remove only temporary data/processes created by the task; preserve user data and existing running services.
+- Finish by reporting what changed, checks performed, and any remaining setup requirements. Make the mandatory documentation update before that final response.
+
+## Recent changes
+
+| Date | Area | Change | Validation |
+| --- | --- | --- | --- |
+| 2026-12-08 | Hosting homepage, workspace, branding, service catalog/icons, four-language copy, tests, guides, source snapshot | Replaced the starter demo with Fireploy.com free-hosting product UI and interactive service previews; added authenticated device-local project drafts without claiming live deployment. | 5 frontend tests, ESLint and production build passed. Browser checks passed for all four languages on desktop/mobile, service previews, FAQs, signup links, framework choices, draft save/reload/removal, duplicate rejection and user isolation; account APIs mocked. Desktop English and mobile Arabic layouts visually reviewed. |
+| 2026-12-08 | Shared styles, navigation, auth forms, home/dashboard/callback layouts, source snapshot | Reduced excess padding, container widths, heading sizes, card padding, and form gaps across all languages; retained readable mobile input sizes and usable controls. | ESLint and production build passed; browser checks of home/login/register in all four languages at 390px and 1440px passed with no horizontal overflow, compact form height, 14px body text, and usable mobile input/control sizes. Desktop English and mobile Arabic screenshots visually reviewed. |
+| 2026-12-08 | Locale routes, messages, navigation/auth UI, Django locale middleware/adapter, tests, setup guides, source snapshot | Added English without a public prefix plus `/ar`, `/fr`, `/es`; translated UI, Arabic RTL, a language switcher, and locale-preserving auth/email links. | 3 frontend routing/dictionary tests, 21 backend tests, ESLint, production build, browser checks of 36 localized routes/mobile layouts/query preservation/API exclusions, and the full Arabic registration/verification/login/logout/password-reset flow passed. |
+| 2026-12-08 | `AGENTS.md`, `README.txt`, `SOURCE_CODE.txt` | Added the maintained root project rules, mandatory updates for every project change, and a pointer from setup documentation; included the rules in the source snapshot. | Cross-checked the rules against configuration, source, setup guides, and existing frontend agent instructions; checked documented local paths and source-snapshot consistency. |

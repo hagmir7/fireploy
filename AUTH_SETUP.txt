@@ -1,0 +1,203 @@
+Fireploy authentication
+======================
+
+Implemented with django-allauth 65.23.1 (headless browser API):
+- Email/password registration, mandatory email verification, login and logout.
+- Google and GitHub OAuth sign-in and automatic registration for new users.
+- An email-completion screen when a provider does not supply an email address.
+- Forgot-password emails and single-use password reset links (valid for 1 hour).
+- A protected dashboard/profile API and authenticated writes to sample items.
+- HTTP-only session cookies, CSRF protection and allauth's default rate limits.
+
+The authenticated dashboard is now the Fireploy hosting workspace. Its project
+composer supports static sites, Node.js apps, Laravel/WordPress backends and
+MySQL/PostgreSQL databases. Saved projects are explicitly labeled drafts and
+stored on the current device under a user-specific key. No deployment,
+provisioning, database credentials or live-resource APIs are implemented here.
+Authentication/profile data is still checked by Django before the workspace
+mounts. Browser draft records never grant backend permissions.
+
+Run from the project root:
+
+  python dev.py
+
+Linux:
+
+  python3 dev.py
+
+Visit http://127.0.0.1:3000/register or http://127.0.0.1:3000/login.
+Use the same frontend hostname throughout a session.
+
+Languages
+---------
+English is the default with clean URLs such as /login and /register. Arabic,
+French and Spanish use /ar/login, /fr/login and /es/login (and corresponding
+localized URLs for all other pages). /en/... redirects to the unprefixed URL.
+The language switcher keeps the page, query string and fragment, including
+verification/reset keys. Arabic is right-to-left.
+
+Auth navigation and successful login/logout retain the active language.
+Verification/reset emails and provider-error returns use localized frontend
+paths. Django/allauth validation and email translations follow the active
+language via Accept-Language and the django_language cookie. Keep FRONTEND_URL
+as the public origin without /ar, /fr or /es.
+
+API URLs and Google/GitHub provider callback URLs remain unprefixed, so the
+OAuth app registrations below do not change. The post-login frontend callback
+may be /ar/auth/callback, /fr/auth/callback or /es/auth/callback.
+
+Updating another checkout
+-------------------------
+Windows PowerShell, from the project root:
+
+  .\backend\venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+  Set-Location backend
+  .\venv\Scripts\python.exe manage.py migrate
+  Set-Location ..
+  python dev.py
+
+Linux Bash:
+
+  backend/venv/bin/python -m pip install -r backend/requirements.txt
+  backend/venv/bin/python backend/manage.py migrate
+  python3 dev.py
+
+New configuration keys are listed in backend/.env.example. Add them to your
+existing backend/.env without replacing SECRET_KEY or other existing values.
+The installed default Django User model is preserved, so existing admin accounts
+and database rows do not need to be replaced. A user signing in by email must
+have a corresponding allauth EmailAddress; new registrations create this row.
+
+Email verification and password reset
+--------------------------------------
+By default EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend.
+Email verification and password reset messages print in the backend terminal.
+Copy the link from that terminal into your browser. This development backend
+does not send messages to a real inbox.
+
+Registration requires email verification before access. After verifying, sign
+in with your email and password. Password reset requests show the same response
+for known and unknown email addresses. Changing a password invalidates existing
+sessions, and a reset link cannot be reused after the password changes.
+
+For actual delivery, configure these backend/.env values:
+
+  EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+  DEFAULT_FROM_EMAIL=Fireploy <noreply@your-domain.com>
+  EMAIL_HOST=your-smtp-host
+  EMAIL_PORT=587
+  EMAIL_HOST_USER=your-smtp-user
+  EMAIL_HOST_PASSWORD=your-smtp-password
+  EMAIL_USE_TLS=True
+  FRONTEND_URL=http://127.0.0.1:3000
+
+Use the SMTP service's supported credentials and verified sender. Restart the
+backend after changing its environment. In production FRONTEND_URL must use
+your public HTTPS frontend origin.
+
+Google
+------
+Create an OAuth client of type Web application in Google Cloud / Google Auth
+Platform, configure the consent screen, and add your test users when applicable.
+Use this authorized redirect URI exactly, including its final slash:
+
+  http://127.0.0.1:3000/accounts/google/login/callback/
+
+Add the client credentials to backend/.env:
+
+  GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+  GOOGLE_CLIENT_SECRET=your-client-secret
+
+The callback goes through Next.js to Django. Register port 3000, not port 8000,
+because the browser-facing Next.js proxy is the public origin.
+Restart the backend to enable the Google button. No client secret is sent to
+the frontend, put in NEXT_PUBLIC_ variables, or committed to the source bundle.
+
+GitHub
+------
+In GitHub Settings > Developer settings > OAuth Apps, create an OAuth app with:
+
+  Homepage URL: http://127.0.0.1:3000
+  Authorization callback URL:
+    http://127.0.0.1:3000/accounts/github/login/callback/
+
+Add these backend/.env values and restart the backend:
+
+  GITHUB_CLIENT_ID=your-client-id
+  GITHUB_CLIENT_SECRET=your-client-secret
+
+The integration requests email access for account registration; it does not
+request repository access. A private GitHub email is retrieved through the
+provider's email API. Users without an available email are sent to the email
+completion screen. Email verification is required when the provider has not
+verified the address.
+
+Without configured credentials, provider buttons remain disabled and email
+sign-in stays available. Provider calls were tested with mocked responses;
+live sign-in requires your own valid OAuth credentials and matching callbacks.
+Existing accounts are not automatically linked solely because emails match.
+
+Routes and transport
+--------------------
+Frontend routes:
+  /login, /register, /forgot-password, /reset-password?key=...
+  /verify-email?key=..., /complete-signup, /auth/callback, /dashboard
+
+Browser auth requests use same-origin /api/auth/ URLs, independent of the
+NEXT_PUBLIC_API_URL used by the original public demo data helper. Next.js
+proxies /api/ and /accounts/ to DJANGO_API_ORIGIN, defaulting to:
+
+  DJANGO_API_ORIGIN=http://127.0.0.1:8000
+
+Set that server-only variable in frontend/.env.local when the backend moves.
+Restart/rebuild Next.js after changing its proxy destination. This proxy avoids
+cross-site cookie issues when frontend and backend use separate ports.
+
+Backend endpoints (allauth auth endpoints do not have a trailing slash):
+  GET     /api/auth/options                    CSRF token and provider availability
+  GET     /api/auth/profile                    authenticated DRF profile
+  GET     /api/auth/browser/v1/auth/session     session status
+  DELETE  /api/auth/browser/v1/auth/session     logout
+  POST    /api/auth/browser/v1/auth/signup
+  POST    /api/auth/browser/v1/auth/login
+  POST    /api/auth/browser/v1/auth/email/verify
+  POST    /api/auth/browser/v1/auth/password/request
+  POST    /api/auth/browser/v1/auth/password/reset
+  POST    /api/auth/browser/v1/auth/provider/redirect   browser form POST
+  POST    /api/auth/browser/v1/auth/provider/signup
+
+Every mutation requires CSRF protection, including login and logout. The
+frontend obtains a current token from /api/auth/options before each mutation.
+An unauthenticated session response is normally HTTP 401 and can include pending
+flows (for example email verification); it is not always a failed submission.
+An anonymous request to the DRF profile or an item write returns HTTP 403.
+GET /api/items/ and GET /api/health/ remain public; sample items are shared demo
+data, so signed-in users can edit them. Add ownership rules for private data.
+
+Deployment configuration
+------------------------
+Set DEBUG=False, FRONTEND_URL to the HTTPS frontend origin, and explicit
+ALLOWED_HOSTS / CSRF_TRUSTED_ORIGINS values. Session and CSRF cookies then use
+the Secure flag. The Next.js proxy supplies the forwarded public host, and
+Django trusts X-Forwarded-Host and X-Forwarded-Proto. Only your trusted reverse
+proxy should reach Django; strip/overwrite client-supplied forwarded headers.
+Use a shared Django cache for rate limits if running multiple backend workers.
+
+Verification
+------------
+Backend tests cover registration/email verification, case-insensitive email
+login, password validation, CSRF, session logout, password reset and reuse
+rejection, old-session invalidation, non-disclosing reset responses, OAuth state
+and mocked Google/GitHub callbacks, plus the sample API.
+
+  backend/venv/bin/python backend/manage.py test main
+
+Windows: use backend\venv\Scripts\python.exe instead of backend/venv/bin/python.
+
+Official references:
+https://docs.allauth.org/en/latest/headless/installation.html
+https://docs.allauth.org/en/latest/headless/configuration.html
+https://docs.allauth.org/en/latest/socialaccount/providers/google.html
+https://docs.allauth.org/en/latest/socialaccount/providers/github.html
+https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app
+https://developers.google.com/identity/protocols/oauth2/web-server

@@ -1,0 +1,5 @@
+Django==5.2.20
+djangorestframework==3.18.3
+django-cors-headers==4.9.0
+python-dotenv==1.2.4
+django-allauth[headless,socialaccount]==65.23.1
