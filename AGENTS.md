@@ -1,6 +1,6 @@
 # Fireploy project rules
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-10.
 
 ## Scope and maintenance
 
@@ -19,7 +19,7 @@ Last updated: 2026-12-08.
 - The authenticated workspace currently saves project drafts on the current device, isolated by user ID. It does not deploy apps or provision databases. Keep drafts clearly labeled; do not represent previews or local records as live hosted resources.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
-- `backend/`: Django project `api`, starter app `main`, SQLite development database, local Python virtual environment at `backend/venv/`.
+- `backend/`: Django project `main`, app `hosting`, SQLite development database, local Python virtual environment at `backend/venv/`.
 - `frontend/`: Next.js App Router, JavaScript/JSX, Tailwind CSS, ESLint, self-hosted fonts.
 - `frontend/app/[locale]/`: locale-aware pages and root layout; `frontend/messages/`: complete English, Arabic, French, and Spanish dictionaries; `frontend/proxy.js`: public locale routing.
 - `dev.py`: standard-library launcher for both development servers.
@@ -107,7 +107,8 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 
 ## Backend conventions
 
-- Keep Django settings and root URL configuration in `backend/api/`; put starter models, serializers, views, routers, and tests in `backend/main/`.
+- Keep Django settings and root URL configuration in `backend/main/`; put starter models, serializers, views, routers, and tests in `backend/hosting/`.
+- `hosting.apps.HostingConfig` keeps `label = "main"` to preserve existing migration history, content types, permissions, and `main_*` tables. Use `test hosting` for tests and `makemigrations main` for the internal migration label.
 - Use Django ORM and DRF serializers/ViewSets for API data. Validate inputs on the backend even when the frontend validates them.
 - Preserve the existing Django User model and user/database records. Do not replace the user model or recreate the database as a shortcut.
 - Model changes require migrations. Generate them with `manage.py makemigrations`, inspect them, include them with the change, and apply/test them as appropriate.
@@ -116,6 +117,10 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - Keep `CorsMiddleware` before `CommonMiddleware` and preserve the allauth account middleware.
 - `/api/health/` reports application liveness. `/api/items/` permits public reads and authenticated writes with session/CSRF protection.
 - Items are shared demo data. Add ownership rules before treating them as private user data.
+- DNS administration uses `hosting/zone_views.py` and `zone_serializers.py`: staff-only session/CSRF endpoints under `/api/zones/` list zones/records, create/edit/delete records, upsert, set SPF/DMARC, export and bulk edit. Canonical routes end in `/`, with slashless aliases. Edit/delete require a full original `DnsRecord` snapshot matching the URL; conflicts return 409. Keep SOA/apex NS safeguards, serial-pinned bulk operations, and full post-write record/TTL verification in `ZoneEditorService`.
+- DNS integration tests mock cPanel. The current subdomain staff restriction and service checks were changed outside the DNS task; the existing subdomain suite has three failures (permission denial, upstream list errors, FQDN length). Do not describe the entire backend suite as passing until these are resolved.
+- Subdomain endpoints: `GET/POST /api/subdomains/` and `PATCH /api/subdomains/<fqdn>/docroot/`, with slashless aliases. Require staff sessions and CSRF for mutations because credentials target a shared cPanel account. Reuse `SubdomainService`; validate input before contacting cPanel. Default listings hide addon system subdomains; `include_addon_system=true` includes them.
+- cPanel credentials are server-only `CPANEL_BASE_URL`, `CPANEL_USERNAME`, `CPANEL_PASSWORD`; absent credentials return 503. Hosting error mapping is 400 validation, 404 missing, 409 duplicate, 502 upstream failure, 504 timeout. Mocked cPanel tests do not verify live provisioning.
 
 ## Authentication and security
 
@@ -179,7 +184,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Use the locale provider for translated UI, metadata, loading/success/error states, and navigation. User-authored API content is not automatically translated.
 - Auth requests send the active `Accept-Language`; the UI proxy sets the non-secret `django_language` cookie for backend messages and OAuth continuity.
 - Preserve Django's `LocaleMiddleware` after `SessionMiddleware` and before `CommonMiddleware`, the four-language allowlist, and `LANGUAGE_CODE="en"`.
-- `main.adapters.LocalizedHeadlessAdapter` prefixes allauth verification/reset links and provider-error returns for non-English requests. Keep `FRONTEND_URL` as the origin without a locale; the adapter adds the language.
+- `hosting.adapters.LocalizedHeadlessAdapter` prefixes allauth verification/reset links and provider-error returns for non-English requests. Keep `FRONTEND_URL` as the origin without a locale; the adapter adds the language.
 - Test default English behavior, every language, Arabic direction/mobile layout, query preservation, backend localized links, and API/OAuth exclusions when changing locale routing.
 
 ## Styling and fonts
@@ -200,7 +205,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 
 ## Environment files and generated files
 
-- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, and email/SMTP settings. Refer to `backend/.env.example` for exact names/defaults.
+- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, and server-only cPanel settings. Refer to `backend/.env.example` for exact names/defaults.
 - Frontend keys: `NEXT_PUBLIC_API_URL` and server-only `DJANGO_API_ORIGIN`; refer to `frontend/.env.example`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
 - `backend/init_env.py` creates a random secret only when `.env` is absent. Preserve existing user values when adding missing configuration.
@@ -219,7 +224,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ```powershell
 # Windows, from project root
 .\backend\venv\Scripts\python.exe backend/manage.py check
-.\backend\venv\Scripts\python.exe backend/manage.py test main
+.\backend\venv\Scripts\python.exe backend/manage.py test hosting
 npm.cmd --prefix frontend run lint
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
@@ -228,14 +233,14 @@ npm.cmd --prefix frontend run build
 ```bash
 # Linux, from project root
 backend/venv/bin/python backend/manage.py check
-backend/venv/bin/python backend/manage.py test main
+backend/venv/bin/python backend/manage.py test hosting
 npm --prefix frontend run lint
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
 - Use the configured Node LTS for frontend checks; prepend the workspace-local Node directory to `PATH` on Windows if using that installation.
-- Existing backend coverage is in `backend/main/tests.py` and `backend/main/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
+- Existing backend coverage is in `backend/hosting/tests.py` and `backend/hosting/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
 - `frontend/tests/i18n.test.mjs` uses Node's built-in test runner to check locale URL behavior and completeness of translation dictionaries; it needs no additional test dependency.
 - `frontend/tests/hosting.test.mjs` checks supported hosting categories and validation of persisted project drafts. Browser checks of workspace controls can mock account APIs; report that distinction and never claim such checks provisioned resources or verified live authentication.
 - Never claim a test passed without running it. Distinguish tested browser flows, mocked OAuth responses, and unverified external credentials/delivery.
@@ -246,6 +251,9 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-10 | DNS API, serializers, routes, service verification, tests, guides, source snapshot | Added staff-only zone/record CRUD, upsert, SPF/DMARC, export and atomic bulk endpoints; retained client snapshots and strengthened stale/TTL verification; mapped DNS conflicts to 409. | Django check and 36 DNS/auth/sample tests passed (15 DNS tests). Full initial 43-test run had three existing subdomain failures from current user edits; left those files/permissions intact. Mocked cPanel only; source snapshot and whitespace checks verified. |
+| 2026-12-10 | Subdomain API, serializers, service checks, dependencies, environment example, guides, source snapshot | Added staff-only create/list/edit-document-root endpoints using the existing service, input validation, CSRF/session enforcement, and error handling; recorded existing client dependencies. | Django system check and all 31 backend tests passed, including 10 new API/service tests with mocked cPanel calls; source snapshot verified. Live cPanel not exercised. |
+| 2026-12-10 | Backend packages, setup guides, source snapshot | Renamed project `api` to `main` and app package `main` to `hosting`; retained the internal `main` app label for database compatibility and preserved existing settings/services edits. | Django check, 21 backend tests, migration drift check and migration plan passed; WSGI/ASGI imports and existing item reads verified; SQLite SHA256 unchanged. |
 | 2026-12-08 | Hosting homepage, workspace, branding, service catalog/icons, four-language copy, tests, guides, source snapshot | Replaced the starter demo with Fireploy.com free-hosting product UI and interactive service previews; added authenticated device-local project drafts without claiming live deployment. | 5 frontend tests, ESLint and production build passed. Browser checks passed for all four languages on desktop/mobile, service previews, FAQs, signup links, framework choices, draft save/reload/removal, duplicate rejection and user isolation; account APIs mocked. Desktop English and mobile Arabic layouts visually reviewed. |
 | 2026-12-08 | Shared styles, navigation, auth forms, home/dashboard/callback layouts, source snapshot | Reduced excess padding, container widths, heading sizes, card padding, and form gaps across all languages; retained readable mobile input sizes and usable controls. | ESLint and production build passed; browser checks of home/login/register in all four languages at 390px and 1440px passed with no horizontal overflow, compact form height, 14px body text, and usable mobile input/control sizes. Desktop English and mobile Arabic screenshots visually reviewed. |
 | 2026-12-08 | Locale routes, messages, navigation/auth UI, Django locale middleware/adapter, tests, setup guides, source snapshot | Added English without a public prefix plus `/ar`, `/fr`, `/es`; translated UI, Arabic RTL, a language switcher, and locale-preserving auth/email links. | 3 frontend routing/dictionary tests, 21 backend tests, ESLint, production build, browser checks of 36 localized routes/mobile layouts/query preservation/API exclusions, and the full Arabic registration/verification/login/logout/password-reset flow passed. |

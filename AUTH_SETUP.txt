@@ -190,7 +190,7 @@ login, password validation, CSRF, session logout, password reset and reuse
 rejection, old-session invalidation, non-disclosing reset responses, OAuth state
 and mocked Google/GitHub callbacks, plus the sample API.
 
-  backend/venv/bin/python backend/manage.py test main
+  backend/venv/bin/python backend/manage.py test hosting
 
 Windows: use backend\venv\Scripts\python.exe instead of backend/venv/bin/python.
 
@@ -201,3 +201,20 @@ https://docs.allauth.org/en/latest/socialaccount/providers/google.html
 https://docs.allauth.org/en/latest/socialaccount/providers/github.html
 https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app
 https://developers.google.com/identity/protocols/oauth2/web-server
+
+Subdomain administration
+------------------------
+GET/POST /api/subdomains/ and PATCH /api/subdomains/<fqdn>/docroot/ require a
+staff user session. POST/PATCH require the usual X-CSRFToken from /api/auth/options.
+The server uses CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD from its
+private environment for a shared cPanel account. Ordinary users have no access.
+See README.txt for payloads, defaults, status codes and configuration details.
+
+DNS administration
+-------------------
+All /api/zones/ endpoints require a staff session. SessionAuthentication enforces
+CSRF on POST/PUT/PATCH/DELETE. cPanel credentials remain server-side and address
+one shared account. DNS endpoints enforce staff access independently of the
+existing subdomain view configuration. See README.txt for routes, JSON payloads,
+record snapshots, bulk edits and backup export. CPanelConflict returns HTTP 409;
+reload the zone before retrying. No new environment keys or migrations are needed.

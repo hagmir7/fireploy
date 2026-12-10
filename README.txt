@@ -66,13 +66,13 @@ Structure
     init_env.py
     manage.py
     db.sqlite3                    generated development database
-    api/
+    main/
       __init__.py
       settings.py
       urls.py
       asgi.py
       wsgi.py
-    main/
+    hosting/
       __init__.py
       admin.py
       apps.py
@@ -201,8 +201,8 @@ Windows PowerShell:
   python -m venv backend/venv
   .\backend\venv\Scripts\python.exe -m pip install Django==5.2.20 djangorestframework==3.18.3 django-cors-headers==4.9.0 python-dotenv==1.2.4
   Set-Location backend
-  .\venv\Scripts\python.exe -m django startproject api .
-  .\venv\Scripts\python.exe manage.py startapp main
+  .\venv\Scripts\python.exe -m django startproject main .
+  .\venv\Scripts\python.exe manage.py startapp hosting
   Set-Location ..
   npx.cmd --yes create-next-app@16.5.1 frontend --js --tailwind --eslint --app --no-src-dir --no-react-compiler --no-cache-components --no-agents-md --no-agent-feedback --import-alias "@/*" --use-npm --disable-git --yes
 
@@ -215,8 +215,8 @@ Linux Bash:
   source backend/venv/bin/activate
   python -m pip install Django==5.2.20 djangorestframework==3.18.3 django-cors-headers==4.9.0 python-dotenv==1.2.4
   cd backend
-  python -m django startproject api .
-  python manage.py startapp main
+  python -m django startproject main .
+  python manage.py startapp hosting
   cd ..
   npx --yes create-next-app@16.5.1 frontend --js --tailwind --eslint --app --no-src-dir --no-react-compiler --no-cache-components --no-agents-md --no-agent-feedback --import-alias "@/*" --use-npm --disable-git --yes
 
@@ -227,6 +227,12 @@ and root layout under frontend/app/[locale]/.
 The generated favicon.ico, public/*.svg and frontend/README.md are unused;
 you may remove them. Keep the CSS loader in next.config.mjs: this version of
 create-next-app configures Tailwind through @tailwindcss/turbopack.
+
+The Django project package is main; the application package is hosting.
+HostingConfig retains the internal app label "main" for existing migration
+records, content types, permissions and main_item tables. Use test hosting
+for the test package and makemigrations main for the migration app label.
+No database changes are required for this package rename.
 
 The initial migration is supplied. Run section A from <project_root> to finish
 setup. If you did not copy the supplied frontend/package-lock.json, first run
@@ -293,7 +299,7 @@ Add these values to backend/.env, replacing the example password:
   MYSQL_HOST=127.0.0.1
   MYSQL_PORT=3306
 
-Replace the entire DATABASES assignment in backend/api/settings.py with:
+Replace the entire DATABASES assignment in backend/main/settings.py with:
 
   DATABASES = {
       "default": {
@@ -369,3 +375,115 @@ Sign in to open the workspace and save/remove project drafts on this device.
 The original sample API remains available through /api/health/ and /api/items/;
 use the API commands above to test it directly. Item writes require login and
 a CSRF token. The landing page itself does not depend on the sample item API.
+
+Subdomain API (shared cPanel account)
+------------------------------------
+Staff users can manage subdomains using a Django session. Obtain a CSRF token
+from GET /api/auth/options and send X-CSRFToken with POST and PATCH requests.
+Ordinary users and anonymous requests receive 403. These operations affect the
+configured shared cPanel account; no per-user subdomain ownership is implemented.
+
+  GET   /api/subdomains/
+  POST  /api/subdomains/
+  PATCH /api/subdomains/<fqdn>/docroot/
+
+Slashless aliases are supported. GET returns {"count": N, "results": [...]}.
+Each result contains fqdn, label, rootdomain and docroot. Addon-domain system
+subdomains are hidden by default; use ?include_addon_system=true to include them.
+
+Create JSON:
+  {"label": "blog", "rootdomain": "example.com", "docroot": "public_html/blog"}
+Only label is required. rootdomain defaults to the cPanel main domain; docroot
+defaults to public_html/<fqdn>. A verified creation returns 201 and the subdomain.
+Edit-root JSON:
+  {"docroot": "public_html/blog-v2"}
+PATCH returns 200 with the updated subdomain and a detail message. Document roots
+are relative to the cPanel home directory; traversal paths are rejected.
+
+Errors: 400 invalid input, 403 permission/CSRF failure, 404 missing subdomain,
+409 duplicate, 502 provider failure, 503 missing credentials, 504 provider timeout.
+A timed-out mutation may still have completed; list before retrying creation.
+
+Set CPANEL_BASE_URL (HTTPS cPanel origin), CPANEL_USERNAME and CPANEL_PASSWORD in
+backend/.env. See backend/.env.example. Keep credentials server-side and out of
+source control. requirements.txt includes requests and beautifulsoup4 for the
+existing cPanel client. No database migrations are required for these endpoints.
+Validation uses mocked cPanel calls; live account connectivity is not verified.
+
+DNS Zone Editor API (staff only)
+--------------------------------
+Uses the same private CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD as
+subdomain administration. A staff session is required on every endpoint; send
+X-CSRFToken from GET /api/auth/options for POST, PUT, PATCH and DELETE.
+Canonical URLs below have trailing slashes; slashless aliases also work.
+
+  GET    /api/zones/                              list zone names
+  GET    /api/zones/<zone>/records/               list records
+  POST   /api/zones/<zone>/records/               add a record (201)
+  PATCH  /api/zones/<zone>/records/<line_index>/  edit a record (200)
+  DELETE /api/zones/<zone>/records/<line_index>/  delete a record (204)
+  PUT    /api/zones/<zone>/upsert/                create or replace (200)
+  PUT    /api/zones/<zone>/spf/                   replace the SPF TXT policy
+  PUT    /api/zones/<zone>/dmarc/                 replace the DMARC TXT policy
+  GET    /api/zones/<zone>/export/                download a text zone backup
+  POST   /api/zones/<zone>/bulk/                  atomic add/edit/remove
+
+Zone/record lists return {"count": N, "results": [...]}. Filter records with
+?type=A&name=blog. Names accept @, relative labels, or fully qualified names.
+Supported writable types: A, AAAA, CNAME, MX, TXT, SRV, CAA and NS. TTL defaults
+to 14400 and must be 1..2147483647. Create/upsert JSON examples:
+
+  {"name":"blog", "type":"A", "data":"192.0.2.1", "ttl":300}
+  {"name":"@", "type":"AAAA", "data":"2001:db8::1"}
+  {"name":"www", "type":"CNAME", "data":"example.com."}
+  {"name":"@", "type":"MX", "data":"10 mail.example.com."}
+  {"name":"@", "type":"TXT", "data":"google-site-verification=abc"}
+  {"name":"_sip._tcp", "type":"SRV", "data":"10 5 5060 sip.example.com."}
+  {"name":"@", "type":"CAA", "data":["0","issue","letsencrypt.org"]}
+  {"name":"delegated", "type":"NS", "data":"ns.example.com."}
+
+Data accepts a string or list of strings. TXT is chunked by the existing
+service. Absolute DNS targets should end with a dot as in the examples.
+Each returned record includes zone, line_index, name, type, ttl, data (an array),
+plus the display fields label and value. For edit/delete, send the full record
+from your last list response as "record". Example PATCH for line_index 3:
+
+  {
+    "record": {
+      "zone":"example.com", "line_index":3, "name":"blog.example.com.",
+      "type":"A", "ttl":300, "data":["192.0.2.1"]
+    },
+    "ttl":600, "data":"192.0.2.2"
+  }
+
+At least one of name, data or ttl is required for PATCH; record type cannot be
+changed by PATCH. DELETE JSON is {"record": <full record>, "force": false}.
+The URL line_index and snapshot zone must match the record. Never cache line
+indexes across writes: reload the records after every mutation. A changed or
+missing snapshot returns 409. SOA edits/deletes are refused. Apex NS removal is
+refused unless force=true; it is still available only to staff.
+
+SPF PUT JSON: {"value":"v=spf1 +a +mx ~all", "ttl":300}
+DMARC PUT JSON: {"value":"v=DMARC1; p=quarantine; rua=mailto:you@example.com"}
+These preserve unrelated TXT records. Upsert refuses ambiguous multi-record
+sets; use explicit edits/bulk operations instead.
+
+Bulk POST JSON (each array is optional, but at least one must be non-empty):
+  {
+    "add":[{"name":"api", "type":"A", "data":"192.0.2.2", "ttl":300}],
+    "edit":[{"record": <full record>, "ttl":600}],
+    "remove":[<another full record>],
+    "force":false
+  }
+Replace angle-bracket placeholders with record objects. A record may be edited
+or removed only once per request. Each array is limited to 500 entries. Bulk
+passes all operations through one service call pinned to the current SOA serial
+and returns the resulting record list. Export a backup before larger changes.
+Writes verify the complete expected record set including TTLs. HTTP 409 means a
+conflict/duplicate: reload and review before retrying. Other statuses match the
+subdomain API (400, 403, 404, 502, 503, 504). After an upstream error, re-read the
+zone before retrying because a mutation may already have completed.
+
+These endpoints edit the configured provider's zone. Public DNS changes depend
+on authoritative nameservers and resolver caches. Tests mock provider calls;
+live repeated-parameter handling and real DNS changes have not been verified.

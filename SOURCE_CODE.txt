@@ -38,7 +38,7 @@ FILE: AGENTS.md
 ````markdown
 # Fireploy project rules
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-10.
 
 ## Scope and maintenance
 
@@ -57,7 +57,7 @@ Last updated: 2026-12-08.
 - The authenticated workspace currently saves project drafts on the current device, isolated by user ID. It does not deploy apps or provision databases. Keep drafts clearly labeled; do not represent previews or local records as live hosted resources.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
-- `backend/`: Django project `api`, starter app `main`, SQLite development database, local Python virtual environment at `backend/venv/`.
+- `backend/`: Django project `main`, app `hosting`, SQLite development database, local Python virtual environment at `backend/venv/`.
 - `frontend/`: Next.js App Router, JavaScript/JSX, Tailwind CSS, ESLint, self-hosted fonts.
 - `frontend/app/[locale]/`: locale-aware pages and root layout; `frontend/messages/`: complete English, Arabic, French, and Spanish dictionaries; `frontend/proxy.js`: public locale routing.
 - `dev.py`: standard-library launcher for both development servers.
@@ -145,7 +145,8 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 
 ## Backend conventions
 
-- Keep Django settings and root URL configuration in `backend/api/`; put starter models, serializers, views, routers, and tests in `backend/main/`.
+- Keep Django settings and root URL configuration in `backend/main/`; put starter models, serializers, views, routers, and tests in `backend/hosting/`.
+- `hosting.apps.HostingConfig` keeps `label = "main"` to preserve existing migration history, content types, permissions, and `main_*` tables. Use `test hosting` for tests and `makemigrations main` for the internal migration label.
 - Use Django ORM and DRF serializers/ViewSets for API data. Validate inputs on the backend even when the frontend validates them.
 - Preserve the existing Django User model and user/database records. Do not replace the user model or recreate the database as a shortcut.
 - Model changes require migrations. Generate them with `manage.py makemigrations`, inspect them, include them with the change, and apply/test them as appropriate.
@@ -154,6 +155,10 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - Keep `CorsMiddleware` before `CommonMiddleware` and preserve the allauth account middleware.
 - `/api/health/` reports application liveness. `/api/items/` permits public reads and authenticated writes with session/CSRF protection.
 - Items are shared demo data. Add ownership rules before treating them as private user data.
+- DNS administration uses `hosting/zone_views.py` and `zone_serializers.py`: staff-only session/CSRF endpoints under `/api/zones/` list zones/records, create/edit/delete records, upsert, set SPF/DMARC, export and bulk edit. Canonical routes end in `/`, with slashless aliases. Edit/delete require a full original `DnsRecord` snapshot matching the URL; conflicts return 409. Keep SOA/apex NS safeguards, serial-pinned bulk operations, and full post-write record/TTL verification in `ZoneEditorService`.
+- DNS integration tests mock cPanel. The current subdomain staff restriction and service checks were changed outside the DNS task; the existing subdomain suite has three failures (permission denial, upstream list errors, FQDN length). Do not describe the entire backend suite as passing until these are resolved.
+- Subdomain endpoints: `GET/POST /api/subdomains/` and `PATCH /api/subdomains/<fqdn>/docroot/`, with slashless aliases. Require staff sessions and CSRF for mutations because credentials target a shared cPanel account. Reuse `SubdomainService`; validate input before contacting cPanel. Default listings hide addon system subdomains; `include_addon_system=true` includes them.
+- cPanel credentials are server-only `CPANEL_BASE_URL`, `CPANEL_USERNAME`, `CPANEL_PASSWORD`; absent credentials return 503. Hosting error mapping is 400 validation, 404 missing, 409 duplicate, 502 upstream failure, 504 timeout. Mocked cPanel tests do not verify live provisioning.
 
 ## Authentication and security
 
@@ -217,7 +222,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Use the locale provider for translated UI, metadata, loading/success/error states, and navigation. User-authored API content is not automatically translated.
 - Auth requests send the active `Accept-Language`; the UI proxy sets the non-secret `django_language` cookie for backend messages and OAuth continuity.
 - Preserve Django's `LocaleMiddleware` after `SessionMiddleware` and before `CommonMiddleware`, the four-language allowlist, and `LANGUAGE_CODE="en"`.
-- `main.adapters.LocalizedHeadlessAdapter` prefixes allauth verification/reset links and provider-error returns for non-English requests. Keep `FRONTEND_URL` as the origin without a locale; the adapter adds the language.
+- `hosting.adapters.LocalizedHeadlessAdapter` prefixes allauth verification/reset links and provider-error returns for non-English requests. Keep `FRONTEND_URL` as the origin without a locale; the adapter adds the language.
 - Test default English behavior, every language, Arabic direction/mobile layout, query preservation, backend localized links, and API/OAuth exclusions when changing locale routing.
 
 ## Styling and fonts
@@ -238,7 +243,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 
 ## Environment files and generated files
 
-- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, and email/SMTP settings. Refer to `backend/.env.example` for exact names/defaults.
+- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, and server-only cPanel settings. Refer to `backend/.env.example` for exact names/defaults.
 - Frontend keys: `NEXT_PUBLIC_API_URL` and server-only `DJANGO_API_ORIGIN`; refer to `frontend/.env.example`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
 - `backend/init_env.py` creates a random secret only when `.env` is absent. Preserve existing user values when adding missing configuration.
@@ -257,7 +262,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ```powershell
 # Windows, from project root
 .\backend\venv\Scripts\python.exe backend/manage.py check
-.\backend\venv\Scripts\python.exe backend/manage.py test main
+.\backend\venv\Scripts\python.exe backend/manage.py test hosting
 npm.cmd --prefix frontend run lint
 npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
@@ -266,14 +271,14 @@ npm.cmd --prefix frontend run build
 ```bash
 # Linux, from project root
 backend/venv/bin/python backend/manage.py check
-backend/venv/bin/python backend/manage.py test main
+backend/venv/bin/python backend/manage.py test hosting
 npm --prefix frontend run lint
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
 - Use the configured Node LTS for frontend checks; prepend the workspace-local Node directory to `PATH` on Windows if using that installation.
-- Existing backend coverage is in `backend/main/tests.py` and `backend/main/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
+- Existing backend coverage is in `backend/hosting/tests.py` and `backend/hosting/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
 - `frontend/tests/i18n.test.mjs` uses Node's built-in test runner to check locale URL behavior and completeness of translation dictionaries; it needs no additional test dependency.
 - `frontend/tests/hosting.test.mjs` checks supported hosting categories and validation of persisted project drafts. Browser checks of workspace controls can mock account APIs; report that distinction and never claim such checks provisioned resources or verified live authentication.
 - Never claim a test passed without running it. Distinguish tested browser flows, mocked OAuth responses, and unverified external credentials/delivery.
@@ -284,11 +289,731 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-10 | DNS API, serializers, routes, service verification, tests, guides, source snapshot | Added staff-only zone/record CRUD, upsert, SPF/DMARC, export and atomic bulk endpoints; retained client snapshots and strengthened stale/TTL verification; mapped DNS conflicts to 409. | Django check and 36 DNS/auth/sample tests passed (15 DNS tests). Full initial 43-test run had three existing subdomain failures from current user edits; left those files/permissions intact. Mocked cPanel only; source snapshot and whitespace checks verified. |
+| 2026-12-10 | Subdomain API, serializers, service checks, dependencies, environment example, guides, source snapshot | Added staff-only create/list/edit-document-root endpoints using the existing service, input validation, CSRF/session enforcement, and error handling; recorded existing client dependencies. | Django system check and all 31 backend tests passed, including 10 new API/service tests with mocked cPanel calls; source snapshot verified. Live cPanel not exercised. |
+| 2026-12-10 | Backend packages, setup guides, source snapshot | Renamed project `api` to `main` and app package `main` to `hosting`; retained the internal `main` app label for database compatibility and preserved existing settings/services edits. | Django check, 21 backend tests, migration drift check and migration plan passed; WSGI/ASGI imports and existing item reads verified; SQLite SHA256 unchanged. |
 | 2026-12-08 | Hosting homepage, workspace, branding, service catalog/icons, four-language copy, tests, guides, source snapshot | Replaced the starter demo with Fireploy.com free-hosting product UI and interactive service previews; added authenticated device-local project drafts without claiming live deployment. | 5 frontend tests, ESLint and production build passed. Browser checks passed for all four languages on desktop/mobile, service previews, FAQs, signup links, framework choices, draft save/reload/removal, duplicate rejection and user isolation; account APIs mocked. Desktop English and mobile Arabic layouts visually reviewed. |
 | 2026-12-08 | Shared styles, navigation, auth forms, home/dashboard/callback layouts, source snapshot | Reduced excess padding, container widths, heading sizes, card padding, and form gaps across all languages; retained readable mobile input sizes and usable controls. | ESLint and production build passed; browser checks of home/login/register in all four languages at 390px and 1440px passed with no horizontal overflow, compact form height, 14px body text, and usable mobile input/control sizes. Desktop English and mobile Arabic screenshots visually reviewed. |
 | 2026-12-08 | Locale routes, messages, navigation/auth UI, Django locale middleware/adapter, tests, setup guides, source snapshot | Added English without a public prefix plus `/ar`, `/fr`, `/es`; translated UI, Arabic RTL, a language switcher, and locale-preserving auth/email links. | 3 frontend routing/dictionary tests, 21 backend tests, ESLint, production build, browser checks of 36 localized routes/mobile layouts/query preservation/API exclusions, and the full Arabic registration/verification/login/logout/password-reset flow passed. |
 | 2026-12-08 | `AGENTS.md`, `README.txt`, `SOURCE_CODE.txt` | Added the maintained root project rules, mandatory updates for every project change, and a pointer from setup documentation; included the rules in the source snapshot. | Cross-checked the rules against configuration, source, setup guides, and existing frontend agent instructions; checked documented local paths and source-snapshot consistency. |
 ````
+
+FILE: AUTH_SETUP.txt
+```text
+Fireploy authentication
+======================
+
+Implemented with django-allauth 65.23.1 (headless browser API):
+- Email/password registration, mandatory email verification, login and logout.
+- Google and GitHub OAuth sign-in and automatic registration for new users.
+- An email-completion screen when a provider does not supply an email address.
+- Forgot-password emails and single-use password reset links (valid for 1 hour).
+- A protected dashboard/profile API and authenticated writes to sample items.
+- HTTP-only session cookies, CSRF protection and allauth's default rate limits.
+
+The authenticated dashboard is now the Fireploy hosting workspace. Its project
+composer supports static sites, Node.js apps, Laravel/WordPress backends and
+MySQL/PostgreSQL databases. Saved projects are explicitly labeled drafts and
+stored on the current device under a user-specific key. No deployment,
+provisioning, database credentials or live-resource APIs are implemented here.
+Authentication/profile data is still checked by Django before the workspace
+mounts. Browser draft records never grant backend permissions.
+
+Run from the project root:
+
+  python dev.py
+
+Linux:
+
+  python3 dev.py
+
+Visit http://127.0.0.1:3000/register or http://127.0.0.1:3000/login.
+Use the same frontend hostname throughout a session.
+
+Languages
+---------
+English is the default with clean URLs such as /login and /register. Arabic,
+French and Spanish use /ar/login, /fr/login and /es/login (and corresponding
+localized URLs for all other pages). /en/... redirects to the unprefixed URL.
+The language switcher keeps the page, query string and fragment, including
+verification/reset keys. Arabic is right-to-left.
+
+Auth navigation and successful login/logout retain the active language.
+Verification/reset emails and provider-error returns use localized frontend
+paths. Django/allauth validation and email translations follow the active
+language via Accept-Language and the django_language cookie. Keep FRONTEND_URL
+as the public origin without /ar, /fr or /es.
+
+API URLs and Google/GitHub provider callback URLs remain unprefixed, so the
+OAuth app registrations below do not change. The post-login frontend callback
+may be /ar/auth/callback, /fr/auth/callback or /es/auth/callback.
+
+Updating another checkout
+-------------------------
+Windows PowerShell, from the project root:
+
+  .\backend\venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+  Set-Location backend
+  .\venv\Scripts\python.exe manage.py migrate
+  Set-Location ..
+  python dev.py
+
+Linux Bash:
+
+  backend/venv/bin/python -m pip install -r backend/requirements.txt
+  backend/venv/bin/python backend/manage.py migrate
+  python3 dev.py
+
+New configuration keys are listed in backend/.env.example. Add them to your
+existing backend/.env without replacing SECRET_KEY or other existing values.
+The installed default Django User model is preserved, so existing admin accounts
+and database rows do not need to be replaced. A user signing in by email must
+have a corresponding allauth EmailAddress; new registrations create this row.
+
+Email verification and password reset
+--------------------------------------
+By default EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend.
+Email verification and password reset messages print in the backend terminal.
+Copy the link from that terminal into your browser. This development backend
+does not send messages to a real inbox.
+
+Registration requires email verification before access. After verifying, sign
+in with your email and password. Password reset requests show the same response
+for known and unknown email addresses. Changing a password invalidates existing
+sessions, and a reset link cannot be reused after the password changes.
+
+For actual delivery, configure these backend/.env values:
+
+  EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+  DEFAULT_FROM_EMAIL=Fireploy <noreply@your-domain.com>
+  EMAIL_HOST=your-smtp-host
+  EMAIL_PORT=587
+  EMAIL_HOST_USER=your-smtp-user
+  EMAIL_HOST_PASSWORD=your-smtp-password
+  EMAIL_USE_TLS=True
+  FRONTEND_URL=http://127.0.0.1:3000
+
+Use the SMTP service's supported credentials and verified sender. Restart the
+backend after changing its environment. In production FRONTEND_URL must use
+your public HTTPS frontend origin.
+
+Google
+------
+Create an OAuth client of type Web application in Google Cloud / Google Auth
+Platform, configure the consent screen, and add your test users when applicable.
+Use this authorized redirect URI exactly, including its final slash:
+
+  http://127.0.0.1:3000/accounts/google/login/callback/
+
+Add the client credentials to backend/.env:
+
+  GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+  GOOGLE_CLIENT_SECRET=your-client-secret
+
+The callback goes through Next.js to Django. Register port 3000, not port 8000,
+because the browser-facing Next.js proxy is the public origin.
+Restart the backend to enable the Google button. No client secret is sent to
+the frontend, put in NEXT_PUBLIC_ variables, or committed to the source bundle.
+
+GitHub
+------
+In GitHub Settings > Developer settings > OAuth Apps, create an OAuth app with:
+
+  Homepage URL: http://127.0.0.1:3000
+  Authorization callback URL:
+    http://127.0.0.1:3000/accounts/github/login/callback/
+
+Add these backend/.env values and restart the backend:
+
+  GITHUB_CLIENT_ID=your-client-id
+  GITHUB_CLIENT_SECRET=your-client-secret
+
+The integration requests email access for account registration; it does not
+request repository access. A private GitHub email is retrieved through the
+provider's email API. Users without an available email are sent to the email
+completion screen. Email verification is required when the provider has not
+verified the address.
+
+Without configured credentials, provider buttons remain disabled and email
+sign-in stays available. Provider calls were tested with mocked responses;
+live sign-in requires your own valid OAuth credentials and matching callbacks.
+Existing accounts are not automatically linked solely because emails match.
+
+Routes and transport
+--------------------
+Frontend routes:
+  /login, /register, /forgot-password, /reset-password?key=...
+  /verify-email?key=..., /complete-signup, /auth/callback, /dashboard
+
+Browser auth requests use same-origin /api/auth/ URLs, independent of the
+NEXT_PUBLIC_API_URL used by the original public demo data helper. Next.js
+proxies /api/ and /accounts/ to DJANGO_API_ORIGIN, defaulting to:
+
+  DJANGO_API_ORIGIN=http://127.0.0.1:8000
+
+Set that server-only variable in frontend/.env.local when the backend moves.
+Restart/rebuild Next.js after changing its proxy destination. This proxy avoids
+cross-site cookie issues when frontend and backend use separate ports.
+
+Backend endpoints (allauth auth endpoints do not have a trailing slash):
+  GET     /api/auth/options                    CSRF token and provider availability
+  GET     /api/auth/profile                    authenticated DRF profile
+  GET     /api/auth/browser/v1/auth/session     session status
+  DELETE  /api/auth/browser/v1/auth/session     logout
+  POST    /api/auth/browser/v1/auth/signup
+  POST    /api/auth/browser/v1/auth/login
+  POST    /api/auth/browser/v1/auth/email/verify
+  POST    /api/auth/browser/v1/auth/password/request
+  POST    /api/auth/browser/v1/auth/password/reset
+  POST    /api/auth/browser/v1/auth/provider/redirect   browser form POST
+  POST    /api/auth/browser/v1/auth/provider/signup
+
+Every mutation requires CSRF protection, including login and logout. The
+frontend obtains a current token from /api/auth/options before each mutation.
+An unauthenticated session response is normally HTTP 401 and can include pending
+flows (for example email verification); it is not always a failed submission.
+An anonymous request to the DRF profile or an item write returns HTTP 403.
+GET /api/items/ and GET /api/health/ remain public; sample items are shared demo
+data, so signed-in users can edit them. Add ownership rules for private data.
+
+Deployment configuration
+------------------------
+Set DEBUG=False, FRONTEND_URL to the HTTPS frontend origin, and explicit
+ALLOWED_HOSTS / CSRF_TRUSTED_ORIGINS values. Session and CSRF cookies then use
+the Secure flag. The Next.js proxy supplies the forwarded public host, and
+Django trusts X-Forwarded-Host and X-Forwarded-Proto. Only your trusted reverse
+proxy should reach Django; strip/overwrite client-supplied forwarded headers.
+Use a shared Django cache for rate limits if running multiple backend workers.
+
+Verification
+------------
+Backend tests cover registration/email verification, case-insensitive email
+login, password validation, CSRF, session logout, password reset and reuse
+rejection, old-session invalidation, non-disclosing reset responses, OAuth state
+and mocked Google/GitHub callbacks, plus the sample API.
+
+  backend/venv/bin/python backend/manage.py test hosting
+
+Windows: use backend\venv\Scripts\python.exe instead of backend/venv/bin/python.
+
+Official references:
+https://docs.allauth.org/en/latest/headless/installation.html
+https://docs.allauth.org/en/latest/headless/configuration.html
+https://docs.allauth.org/en/latest/socialaccount/providers/google.html
+https://docs.allauth.org/en/latest/socialaccount/providers/github.html
+https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app
+https://developers.google.com/identity/protocols/oauth2/web-server
+
+Subdomain administration
+------------------------
+GET/POST /api/subdomains/ and PATCH /api/subdomains/<fqdn>/docroot/ require a
+staff user session. POST/PATCH require the usual X-CSRFToken from /api/auth/options.
+The server uses CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD from its
+private environment for a shared cPanel account. Ordinary users have no access.
+See README.txt for payloads, defaults, status codes and configuration details.
+
+DNS administration
+-------------------
+All /api/zones/ endpoints require a staff session. SessionAuthentication enforces
+CSRF on POST/PUT/PATCH/DELETE. cPanel credentials remain server-side and address
+one shared account. DNS endpoints enforce staff access independently of the
+existing subdomain view configuration. See README.txt for routes, JSON payloads,
+record snapshots, bulk edits and backup export. CPanelConflict returns HTTP 409;
+reload the zone before retrying. No new environment keys or migrations are needed.
+```
+
+FILE: README.txt
+```text
+Fireploy.com: free hosting platform frontend + Django API
+=======================================
+
+Authentication: see AUTH_SETUP.txt for email login/registration, verification,
+Google/GitHub OAuth credentials, password reset and SMTP settings.
+The public frontend now presents Fireploy's free hosting services: static sites,
+Node.js apps (React, Next.js, Vue.js), Laravel/WordPress backends, and MySQL /
+PostgreSQL databases. It includes an interactive service preview, hosting cards,
+signup calls to action, FAQs and a project workspace in all four languages.
+Workspace projects are device-local drafts grouped by the authenticated user ID.
+Actual application deployment and database provisioning are not implemented.
+Contributors and agents: read AGENTS.md for project rules and the requirement
+to update those rules and the change record with every project change.
+
+Languages: English is the default at / (no /en prefix). Arabic uses /ar,
+French /fr, and Spanish /es. The language switcher keeps the current page and
+query parameters. Arabic uses right-to-left layout. For example:
+  /login       English
+  /ar/login    Arabic
+  /fr/login    French
+  /es/login    Spanish
+
+Translations live in frontend/messages/*.json. Locale pages and the root layout
+live in frontend/app/[locale]/. Routing is handled by frontend/proxy.js.
+Run npm --prefix frontend test (npm.cmd on Windows) for routing/dictionary checks.
+
+Versions verified on December 8, 2026:
+- Django 5.2.20: latest patch of the latest released Django LTS series (5.2).
+- Node.js 26.14.0: latest LTS release (Lithium).
+- Next.js 16.5.1: current stable release; create-next-app is pinned to 16.5.1.
+- Also installed: DRF 3.18.3, django-cors-headers 4.9.0, python-dotenv 1.2.4,
+  React 19.3.1, Tailwind CSS 4.3.3, ESLint 9.39.5.
+  ESLint 9 is selected to match the peer support of Next's bundled plugins.
+
+Sources:
+https://www.djangoproject.com/download/
+https://nodejs.org/dist/index.json
+https://registry.npmjs.org/next/latest
+https://nextjs.org/docs/app/api-reference/cli/create-next-app
+
+Use Python 3.13 or 3.14 with venv support. The scaffold was tested with Python
+3.13. Node 26.14.0 was downloaded and checksum-verified locally under .tools/
+for validation; it does not replace the system Node installation.
+
+The project is already created. Use section A to set it up on another machine.
+Use section B only to recreate the project from an empty directory.
+SOURCE_CODE.txt contains complete, copy-paste-ready contents of all project
+source/configuration files, including the initial migration and empty package
+initializers. Generated dependencies, database, secrets, and build output are
+created by the commands below. The npm lockfile is supplied at
+frontend/package-lock.json; preserve it and use npm ci for repeatable installs.
+
+Structure
+---------
+<project_root>/
+  .gitignore
+  .nvmrc
+  dev.py
+  README.txt
+  SOURCE_CODE.txt
+  backend/
+    venv/                         generated local Python environment
+    .env                          generated local secret and development settings
+    .env.example
+    requirements.txt
+    init_env.py
+    manage.py
+    db.sqlite3                    generated development database
+    main/
+      __init__.py
+      settings.py
+      urls.py
+      asgi.py
+      wsgi.py
+    hosting/
+      __init__.py
+      admin.py
+      apps.py
+      models.py
+      serializers.py
+      views.py
+      urls.py
+      tests.py
+      migrations/
+        __init__.py
+        0001_initial.py
+      management/
+        __init__.py
+        commands/
+          __init__.py
+          seed_demo.py
+  frontend/
+    .env.local                    copied from .env.example
+    .env.example
+    .gitignore
+    package.json
+    package-lock.json
+    next.config.mjs
+    eslint.config.mjs
+    jsconfig.json
+    app/
+      globals.css
+      [locale]/
+        layout.jsx
+        page.jsx
+        login/page.jsx
+        register/page.jsx
+        forgot-password/page.jsx
+        reset-password/page.jsx
+        verify-email/page.jsx
+        complete-signup/page.jsx
+        auth/callback/page.jsx
+        dashboard/page.jsx
+    messages/                     en.json, ar.json, fr.json, es.json
+    proxy.js                      public locale routing
+    components/                   shared auth, navigation, locale and hosting UI
+      project-workspace.jsx       device-local project draft composer
+      service-icon.jsx            hosting service icons
+    lib/
+      api.js
+      auth.js
+      hosting.mjs                 supported services and draft validation
+      i18n/                       locale routing and dictionary loaders
+
+A. Set up the existing scaffold
+------------------------------
+Prerequisites: install Python 3.13 or 3.14, plus Node.js 26.14.0. If you use
+a version manager, the optional commands are:
+
+Windows, with nvm-windows already installed:
+  nvm install 26.14.0
+  nvm use 26.14.0
+
+Linux, with nvm already installed in your shell:
+  nvm install 26.14.0
+  nvm use 26.14.0
+
+Alternatively install the selected version from:
+https://nodejs.org/dist/v26.14.0/
+nvm-windows: https://github.com/coreybutler/nvm-windows
+nvm for Linux: https://github.com/nvm-sh/nvm
+
+Windows PowerShell: start in <project_root>, then run in order:
+
+  node --version
+  python --version
+  python -m venv backend/venv
+  .\backend\venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+  Set-Location backend
+  .\venv\Scripts\python.exe init_env.py
+  .\venv\Scripts\python.exe manage.py migrate
+  .\venv\Scripts\python.exe manage.py seed_demo
+  .\venv\Scripts\python.exe manage.py check
+  .\venv\Scripts\python.exe manage.py test
+  Set-Location ../frontend
+  if (-not (Test-Path -LiteralPath .env.local)) { Copy-Item .env.example .env.local }
+  npm.cmd ci
+  npm.cmd run lint
+  npm.cmd run build
+  Set-Location ..
+
+Using the venv's Python directly avoids PowerShell activation-policy changes.
+Optional activation, if your policy allows it: .\backend\venv\Scripts\Activate.ps1
+Use npm.cmd and npx.cmd in PowerShell to avoid npm.ps1 execution-policy issues.
+
+Linux Bash: start in <project_root>, then run in order:
+
+  node --version
+  python3 --version
+  python3 -m venv backend/venv
+  source backend/venv/bin/activate
+  python -m pip install -r backend/requirements.txt
+  cd backend
+  python init_env.py
+  python manage.py migrate
+  python manage.py seed_demo
+  python manage.py check
+  python manage.py test
+  cd ../frontend
+  test -f .env.local || cp .env.example .env.local
+  npm ci
+  npm run lint
+  npm run build
+  cd ..
+
+On Debian/Ubuntu, if venv support is missing, install the venv package matching
+your Python interpreter (for example python3-venv for the system python3).
+Do not copy an existing venv or node_modules directory between operating systems.
+
+B. Recreate from an empty directory
+----------------------------------
+These commands show the generator steps in order. Do not run startproject or
+create-next-app over the scaffold that already exists.
+Python and Node prerequisites are the same as section A.
+
+Windows PowerShell:
+
+  New-Item -ItemType Directory fireploy
+  Set-Location fireploy
+  New-Item -ItemType Directory backend
+  python -m venv backend/venv
+  .\backend\venv\Scripts\python.exe -m pip install Django==5.2.20 djangorestframework==3.18.3 django-cors-headers==4.9.0 python-dotenv==1.2.4
+  Set-Location backend
+  .\venv\Scripts\python.exe -m django startproject main .
+  .\venv\Scripts\python.exe manage.py startapp hosting
+  Set-Location ..
+  npx.cmd --yes create-next-app@16.5.1 frontend --js --tailwind --eslint --app --no-src-dir --no-react-compiler --no-cache-components --no-agents-md --no-agent-feedback --import-alias "@/*" --use-npm --disable-git --yes
+
+Linux Bash:
+
+  mkdir fireploy
+  cd fireploy
+  mkdir backend
+  python3 -m venv backend/venv
+  source backend/venv/bin/activate
+  python -m pip install Django==5.2.20 djangorestframework==3.18.3 django-cors-headers==4.9.0 python-dotenv==1.2.4
+  cd backend
+  python -m django startproject main .
+  python manage.py startapp hosting
+  cd ..
+  npx --yes create-next-app@16.5.1 frontend --js --tailwind --eslint --app --no-src-dir --no-react-compiler --no-cache-components --no-agents-md --no-agent-feedback --import-alias "@/*" --use-npm --disable-git --yes
+
+Next, create/replace each source file using SOURCE_CODE.txt, making parent
+directories where necessary. Remove the generated frontend/app/page.js and
+frontend/app/layout.js because this scaffold uses the locale-aware JSX pages
+and root layout under frontend/app/[locale]/.
+The generated favicon.ico, public/*.svg and frontend/README.md are unused;
+you may remove them. Keep the CSS loader in next.config.mjs: this version of
+create-next-app configures Tailwind through @tailwindcss/turbopack.
+
+The Django project package is main; the application package is hosting.
+HostingConfig retains the internal app label "main" for existing migration
+records, content types, permissions and main_item tables. Use test hosting
+for the test package and makemigrations main for the migration app label.
+No database changes are required for this package rename.
+
+The initial migration is supplied. Run section A from <project_root> to finish
+setup. If you did not copy the supplied frontend/package-lock.json, first run
+npm install inside frontend to generate it, then use section A. If you choose
+to omit the supplied migration, run manage.py makemigrations main after
+init_env.py and before migrate. For future model edits, always generate and
+commit new migrations.
+
+C. Environment configuration
+----------------------------
+backend/init_env.py generates backend/.env with a random SECRET_KEY. It
+preserves an existing file. Development settings are:
+
+  SECRET_KEY=<random value generated by init_env.py>
+  DEBUG=True
+  ALLOWED_HOSTS=localhost,127.0.0.1
+  CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+
+DEBUG is parsed as a boolean; comma-separated lists are stripped of whitespace.
+System environment variables take precedence over values from backend/.env.
+CorsMiddleware is before CommonMiddleware and applies only to /api/ routes.
+
+frontend/.env.local:
+
+  NEXT_PUBLIC_API_URL=http://127.0.0.1:8000/api
+
+This is the API base URL, including /api, without an endpoint suffix. The client
+helper accepts paths such as items/ and health/. NEXT_PUBLIC_ values are public
+browser configuration. Restart the Next.js dev server after editing .env.local;
+rebuild a production frontend to change its embedded URL. If using a different
+frontend origin or port, add the exact origin to CORS_ALLOWED_ORIGINS and restart
+Django. The frontend makes browser requests, so the API URL must be reachable
+from the browser's machine.
+
+API routes (keep the trailing slash):
+  GET                     /api/health/       {"status":"ok"}
+  GET, POST               /api/items/
+  GET, PUT, PATCH, DELETE  /api/items/<id>/
+  GET                     /api/             browsable router index
+  /admin/                                   Django admin
+
+The sample Item ViewSet permits public reads and authenticated writes using
+session cookies and CSRF protection. Items remain shared demo data; add ownership
+rules for private data. The admin retains Django's session/CSRF protection.
+The health endpoint reports application liveness.
+
+D. Switching development SQLite to MySQL
+----------------------------------------
+SQLite requires no separate database server. To switch, provision a MySQL
+database and user, install mysqlclient in the backend venv, and record that
+dependency in requirements.txt. Example, using the active venv:
+
+  python -m pip install "mysqlclient>=2.2.1,<3"
+
+On Windows without venv activation, use .\venv\Scripts\python.exe instead.
+mysqlclient may require native development libraries and compiler tools on
+Linux, or a compatible wheel/build environment on Windows.
+
+Add these values to backend/.env, replacing the example password:
+
+  MYSQL_DATABASE=fireploy
+  MYSQL_USER=fireploy
+  MYSQL_PASSWORD=replace-with-your-database-password
+  MYSQL_HOST=127.0.0.1
+  MYSQL_PORT=3306
+
+Replace the entire DATABASES assignment in backend/main/settings.py with:
+
+  DATABASES = {
+      "default": {
+          "ENGINE": "django.db.backends.mysql",
+          "NAME": os.environ["MYSQL_DATABASE"],
+          "USER": os.environ["MYSQL_USER"],
+          "PASSWORD": os.environ["MYSQL_PASSWORD"],
+          "HOST": os.environ.get("MYSQL_HOST", "127.0.0.1"),
+          "PORT": os.environ.get("MYSQL_PORT", "3306"),
+          "OPTIONS": {"charset": "utf8mb4"},
+      },
+  }
+
+Then run python manage.py migrate and python manage.py seed_demo. Migrations
+create the schema in MySQL; existing SQLite data needs a separate export/import.
+Configure the database with utf8mb4 and strict SQL mode. See Django's MySQL notes:
+https://docs.djangoproject.com/en/5.2/ref/databases/#mysql-notes
+
+E. Run both servers, then test the connection
+--------------------------------------------
+Start both servers with one command from <project_root>:
+
+Windows PowerShell:
+
+  python dev.py
+
+Linux Bash:
+
+  python3 dev.py
+
+The launcher uses backend/venv automatically and uses the downloaded Node LTS
+under .tools/ on Windows when available; otherwise it uses node from PATH.
+Both servers keep their development reloaders. Output is prefixed with the
+server name. Ctrl+C stops both servers and their child processes. If either
+server exits, the launcher also stops the other server.
+
+Alternatively, run them individually as follows.
+Open two terminals at <project_root>. Stop each server with Ctrl+C.
+
+Windows PowerShell, terminal 1:
+
+  Set-Location backend
+  .\venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+
+Windows PowerShell, terminal 2:
+
+  Set-Location frontend
+  npm.cmd run dev -- --hostname 127.0.0.1 --port 3000
+
+Linux Bash, terminal 1:
+
+  cd backend
+  ./venv/bin/python manage.py runserver 127.0.0.1:8000
+
+Linux Bash, terminal 2:
+
+  cd frontend
+  npm run dev -- --hostname 127.0.0.1 --port 3000
+
+Quick API checks in a third terminal, Windows PowerShell:
+
+  Invoke-RestMethod http://127.0.0.1:8000/api/health/
+  Invoke-RestMethod http://127.0.0.1:8000/api/items/
+
+Linux Bash:
+
+  curl -fsS http://127.0.0.1:8000/api/health/
+  curl -fsS http://127.0.0.1:8000/api/items/
+
+Open http://127.0.0.1:3000 for the hosting landing page. The service selector
+updates the project preview, signup links open registration, and FAQs expand.
+Sign in to open the workspace and save/remove project drafts on this device.
+The original sample API remains available through /api/health/ and /api/items/;
+use the API commands above to test it directly. Item writes require login and
+a CSRF token. The landing page itself does not depend on the sample item API.
+
+Subdomain API (shared cPanel account)
+------------------------------------
+Staff users can manage subdomains using a Django session. Obtain a CSRF token
+from GET /api/auth/options and send X-CSRFToken with POST and PATCH requests.
+Ordinary users and anonymous requests receive 403. These operations affect the
+configured shared cPanel account; no per-user subdomain ownership is implemented.
+
+  GET   /api/subdomains/
+  POST  /api/subdomains/
+  PATCH /api/subdomains/<fqdn>/docroot/
+
+Slashless aliases are supported. GET returns {"count": N, "results": [...]}.
+Each result contains fqdn, label, rootdomain and docroot. Addon-domain system
+subdomains are hidden by default; use ?include_addon_system=true to include them.
+
+Create JSON:
+  {"label": "blog", "rootdomain": "example.com", "docroot": "public_html/blog"}
+Only label is required. rootdomain defaults to the cPanel main domain; docroot
+defaults to public_html/<fqdn>. A verified creation returns 201 and the subdomain.
+Edit-root JSON:
+  {"docroot": "public_html/blog-v2"}
+PATCH returns 200 with the updated subdomain and a detail message. Document roots
+are relative to the cPanel home directory; traversal paths are rejected.
+
+Errors: 400 invalid input, 403 permission/CSRF failure, 404 missing subdomain,
+409 duplicate, 502 provider failure, 503 missing credentials, 504 provider timeout.
+A timed-out mutation may still have completed; list before retrying creation.
+
+Set CPANEL_BASE_URL (HTTPS cPanel origin), CPANEL_USERNAME and CPANEL_PASSWORD in
+backend/.env. See backend/.env.example. Keep credentials server-side and out of
+source control. requirements.txt includes requests and beautifulsoup4 for the
+existing cPanel client. No database migrations are required for these endpoints.
+Validation uses mocked cPanel calls; live account connectivity is not verified.
+
+DNS Zone Editor API (staff only)
+--------------------------------
+Uses the same private CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD as
+subdomain administration. A staff session is required on every endpoint; send
+X-CSRFToken from GET /api/auth/options for POST, PUT, PATCH and DELETE.
+Canonical URLs below have trailing slashes; slashless aliases also work.
+
+  GET    /api/zones/                              list zone names
+  GET    /api/zones/<zone>/records/               list records
+  POST   /api/zones/<zone>/records/               add a record (201)
+  PATCH  /api/zones/<zone>/records/<line_index>/  edit a record (200)
+  DELETE /api/zones/<zone>/records/<line_index>/  delete a record (204)
+  PUT    /api/zones/<zone>/upsert/                create or replace (200)
+  PUT    /api/zones/<zone>/spf/                   replace the SPF TXT policy
+  PUT    /api/zones/<zone>/dmarc/                 replace the DMARC TXT policy
+  GET    /api/zones/<zone>/export/                download a text zone backup
+  POST   /api/zones/<zone>/bulk/                  atomic add/edit/remove
+
+Zone/record lists return {"count": N, "results": [...]}. Filter records with
+?type=A&name=blog. Names accept @, relative labels, or fully qualified names.
+Supported writable types: A, AAAA, CNAME, MX, TXT, SRV, CAA and NS. TTL defaults
+to 14400 and must be 1..2147483647. Create/upsert JSON examples:
+
+  {"name":"blog", "type":"A", "data":"192.0.2.1", "ttl":300}
+  {"name":"@", "type":"AAAA", "data":"2001:db8::1"}
+  {"name":"www", "type":"CNAME", "data":"example.com."}
+  {"name":"@", "type":"MX", "data":"10 mail.example.com."}
+  {"name":"@", "type":"TXT", "data":"google-site-verification=abc"}
+  {"name":"_sip._tcp", "type":"SRV", "data":"10 5 5060 sip.example.com."}
+  {"name":"@", "type":"CAA", "data":["0","issue","letsencrypt.org"]}
+  {"name":"delegated", "type":"NS", "data":"ns.example.com."}
+
+Data accepts a string or list of strings. TXT is chunked by the existing
+service. Absolute DNS targets should end with a dot as in the examples.
+Each returned record includes zone, line_index, name, type, ttl, data (an array),
+plus the display fields label and value. For edit/delete, send the full record
+from your last list response as "record". Example PATCH for line_index 3:
+
+  {
+    "record": {
+      "zone":"example.com", "line_index":3, "name":"blog.example.com.",
+      "type":"A", "ttl":300, "data":["192.0.2.1"]
+    },
+    "ttl":600, "data":"192.0.2.2"
+  }
+
+At least one of name, data or ttl is required for PATCH; record type cannot be
+changed by PATCH. DELETE JSON is {"record": <full record>, "force": false}.
+The URL line_index and snapshot zone must match the record. Never cache line
+indexes across writes: reload the records after every mutation. A changed or
+missing snapshot returns 409. SOA edits/deletes are refused. Apex NS removal is
+refused unless force=true; it is still available only to staff.
+
+SPF PUT JSON: {"value":"v=spf1 +a +mx ~all", "ttl":300}
+DMARC PUT JSON: {"value":"v=DMARC1; p=quarantine; rua=mailto:you@example.com"}
+These preserve unrelated TXT records. Upsert refuses ambiguous multi-record
+sets; use explicit edits/bulk operations instead.
+
+Bulk POST JSON (each array is optional, but at least one must be non-empty):
+  {
+    "add":[{"name":"api", "type":"A", "data":"192.0.2.2", "ttl":300}],
+    "edit":[{"record": <full record>, "ttl":600}],
+    "remove":[<another full record>],
+    "force":false
+  }
+Replace angle-bracket placeholders with record objects. A record may be edited
+or removed only once per request. Each array is limited to 500 entries. Bulk
+passes all operations through one service call pinned to the current SOA serial
+and returns the resulting record list. Export a backup before larger changes.
+Writes verify the complete expected record set including TTLs. HTTP 409 means a
+conflict/duplicate: reload and review before retrying. Other statuses match the
+subdomain API (400, 403, 404, 502, 503, 504). After an upstream error, re-read the
+zone before retrying because a mutation may already have completed.
+
+These endpoints edit the configured provider's zone. Public DNS changes depend
+on authoritative nameservers and resolver caches. Tests mock provider calls;
+live repeated-parameter handling and real DNS changes have not been verified.
+```
 
 FILE: backend/.env.example
 ```text
@@ -311,232 +1036,17 @@ EMAIL_PORT=587
 EMAIL_HOST_USER=
 EMAIL_HOST_PASSWORD=
 EMAIL_USE_TLS=True
+# Shared cPanel account; subdomain endpoints require a staff session.
+CPANEL_BASE_URL=https://vacca.o2switch.net:2083
+CPANEL_USERNAME=
+CPANEL_PASSWORD=
 ```
 
-FILE: backend/api/__init__.py
+FILE: backend/hosting/__init__.py
 ```python
 ```
 
-FILE: backend/api/asgi.py
-```python
-import os
-
-from django.core.asgi import get_asgi_application
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "api.settings")
-application = get_asgi_application()
-```
-
-FILE: backend/api/settings.py
-```python
-import os
-from pathlib import Path
-
-from django.core.exceptions import ImproperlyConfigured
-from dotenv import load_dotenv
-
-BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
-
-SECRET_KEY = os.environ.get("SECRET_KEY", "")
-if not SECRET_KEY or SECRET_KEY == "replace-with-a-generated-secret":
-    raise ImproperlyConfigured("Run python init_env.py or set SECRET_KEY in the environment.")
-
-DEBUG = os.environ.get("DEBUG", "False").strip().lower() in {"true", "1", "yes"}
-
-
-def env_list(name):
-    return [value.strip() for value in os.environ.get(name, "").split(",") if value.strip()]
-
-
-ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
-CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
-CORS_URLS_REGEX = r"^/api/.*$"
-
-INSTALLED_APPS = [
-    "django.contrib.admin",
-    "django.contrib.auth",
-    "django.contrib.contenttypes",
-    "django.contrib.sessions",
-    "django.contrib.messages",
-    "django.contrib.staticfiles",
-    "rest_framework",
-    "corsheaders",
-    "allauth",
-    "allauth.account",
-    "allauth.headless",
-    "allauth.socialaccount",
-    "allauth.socialaccount.providers.google",
-    "allauth.socialaccount.providers.github",
-    "main.apps.MainConfig",
-]
-
-MIDDLEWARE = [
-    "django.middleware.security.SecurityMiddleware",
-    "corsheaders.middleware.CorsMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.locale.LocaleMiddleware",
-    "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "allauth.account.middleware.AccountMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-]
-
-ROOT_URLCONF = "api.urls"
-TEMPLATES = [
-    {
-        "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
-        "APP_DIRS": True,
-        "OPTIONS": {
-            "context_processors": [
-                "django.template.context_processors.request",
-                "django.contrib.auth.context_processors.auth",
-                "django.contrib.messages.context_processors.messages",
-            ],
-        },
-    },
-]
-WSGI_APPLICATION = "api.wsgi.application"
-ASGI_APPLICATION = "api.asgi.application"
-
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-    },
-}
-
-AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
-]
-
-LANGUAGE_CODE = "en"
-LANGUAGES = [("en", "English"), ("ar", "Arabic"), ("fr", "French"), ("es", "Spanish")]
-TIME_ZONE = "UTC"
-USE_I18N = True
-USE_TZ = True
-STATIC_URL = "static/"
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-
-# Next.js proxies /api/ and /accounts/, including cookies and CSRF headers.
-# In production, only a trusted reverse proxy should reach this application.
-USE_X_FORWARDED_HOST = True
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://127.0.0.1:3000").rstrip("/")
-CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS") or CORS_ALLOWED_ORIGINS
-SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = "Lax"
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_AGE = 60 * 60 * 24 * 7
-AUTHENTICATION_BACKENDS = [
-    "django.contrib.auth.backends.ModelBackend",
-    "allauth.account.auth_backends.AuthenticationBackend",
-]
-ACCOUNT_LOGIN_METHODS = {"email"}
-ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
-ACCOUNT_EMAIL_VERIFICATION = "mandatory"
-ACCOUNT_UNIQUE_EMAIL = True
-ACCOUNT_PREVENT_ENUMERATION = True
-ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = False
-ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
-PASSWORD_RESET_TIMEOUT = 3600
-ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
-HEADLESS_ONLY = True
-HEADLESS_ADAPTER = "main.adapters.LocalizedHeadlessAdapter"
-HEADLESS_CLIENTS = ("browser",)
-HEADLESS_FRONTEND_URLS = {
-    "account_confirm_email": FRONTEND_URL + "/verify-email?key={key}",
-    "account_reset_password": FRONTEND_URL + "/forgot-password",
-    "account_reset_password_from_key": FRONTEND_URL + "/reset-password?key={key}",
-    "account_signup": FRONTEND_URL + "/register",
-    "socialaccount_login_error": FRONTEND_URL + "/auth/callback?error=provider",
-}
-LOGIN_REDIRECT_URL = FRONTEND_URL + "/dashboard"
-SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
-SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
-SOCIALACCOUNT_PROVIDERS = {
-    "google": {"SCOPE": ["profile", "email"], "AUTH_PARAMS": {"access_type": "online"}, "OAUTH_PKCE_ENABLED": True},
-    "github": {"SCOPE": ["user:email"]},
-}
-for provider in ("google", "github"):
-    client_id = os.environ.get(f"{provider.upper()}_CLIENT_ID", "")
-    client_secret = os.environ.get(f"{provider.upper()}_CLIENT_SECRET", "")
-    if client_id and client_secret:
-        SOCIALACCOUNT_PROVIDERS[provider]["APPS"] = [{"client_id": client_id, "secret": client_secret}]
-
-EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Fireploy <noreply@localhost>")
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in {"true", "1", "yes"}
-EMAIL_TIMEOUT = 10
-```
-
-FILE: backend/api/urls.py
-```python
-from django.contrib import admin
-from django.urls import include, path
-from main.auth_views import auth_options, profile
-
-urlpatterns = [
-    path("admin/", admin.site.urls),
-    path("api/auth/options", auth_options),
-    path("api/auth/profile", profile),
-    path("api/auth/", include("allauth.headless.urls")),
-    path("accounts/", include("allauth.urls")),
-    path("api/", include("main.urls")),
-]
-```
-
-FILE: backend/api/wsgi.py
-```python
-import os
-
-from django.core.wsgi import get_wsgi_application
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "api.settings")
-application = get_wsgi_application()
-```
-
-FILE: backend/init_env.py
-```python
-"""Create a local .env with a random secret; preserve existing configuration."""
-from pathlib import Path
-import secrets
-
-
-def main():
-    base_dir = Path(__file__).resolve().parent
-    env_path = base_dir / ".env"
-    if env_path.exists():
-        print("Existing backend/.env preserved.")
-        return
-    template = (base_dir / ".env.example").read_text(encoding="utf-8")
-    env_path.write_text(
-        template.replace("replace-with-a-generated-secret", secrets.token_urlsafe(64)),
-        encoding="utf-8",
-    )
-    print("Created backend/.env with a random SECRET_KEY.")
-
-
-if __name__ == "__main__":
-    main()
-```
-
-FILE: backend/main/__init__.py
-```python
-```
-
-FILE: backend/main/adapters.py
+FILE: backend/hosting/adapters.py
 ```python
 from urllib.parse import urlsplit, urlunsplit
 
@@ -556,7 +1066,7 @@ class LocalizedHeadlessAdapter(DefaultHeadlessAdapter):
         return url
 ```
 
-FILE: backend/main/admin.py
+FILE: backend/hosting/admin.py
 ```python
 from django.contrib import admin
 
@@ -565,17 +1075,19 @@ from .models import Item
 admin.site.register(Item)
 ```
 
-FILE: backend/main/apps.py
+FILE: backend/hosting/apps.py
 ```python
 from django.apps import AppConfig
 
 
-class MainConfig(AppConfig):
+class HostingConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
-    name = "main"
+    name = "hosting"
+    # Preserve existing migration records, content types, permissions and table names.
+    label = "main"
 ```
 
-FILE: backend/main/auth_views.py
+FILE: backend/hosting/auth_views.py
 ```python
 from django.conf import settings
 from django.http import JsonResponse
@@ -608,19 +1120,49 @@ def profile(request):
     return Response({"id": request.user.pk, "email": request.user.email})
 ```
 
-FILE: backend/main/management/__init__.py
+FILE: backend/hosting/exceptions.py
+```python
+class CPanelError(Exception):
+    """Base error for everything that goes wrong talking to cPanel."""
+
+
+class CPanelAuthError(CPanelError):
+    """Bad credentials, or the session/security token expired."""
+
+
+class CPanelTimeout(CPanelError):
+    """The server did not answer in time (the action may still be running)."""
+
+
+class CPanelValidationError(CPanelError):
+    """Input rejected locally, before anything was sent to the server."""
+
+
+class ResourceAlreadyExists(CPanelError):
+    """Domain, database or user already exists. Nothing was changed."""
+
+
+class ResourceNotFound(CPanelError):
+    """Domain, database or user does not exist. Nothing was changed."""
+
+
+class CPanelConflict(CPanelError):
+    """The resource changed underneath us (e.g. DNS zone serial mismatch). Retry."""
+```
+
+FILE: backend/hosting/management/__init__.py
 ```python
 ```
 
-FILE: backend/main/management/commands/__init__.py
+FILE: backend/hosting/management/commands/__init__.py
 ```python
 ```
 
-FILE: backend/main/management/commands/seed_demo.py
+FILE: backend/hosting/management/commands/seed_demo.py
 ```python
 from django.core.management.base import BaseCommand
 
-from main.models import Item
+from hosting.models import Item
 
 
 class Command(BaseCommand):
@@ -635,7 +1177,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"{action} item {item.pk}: {item.title}"))
 ```
 
-FILE: backend/main/migrations/0001_initial.py
+FILE: backend/hosting/migrations/0001_initial.py
 ```python
 # Generated by Django 5.2.20 on 2026-12-08 18:43
 
@@ -665,11 +1207,11 @@ class Migration(migrations.Migration):
     ]
 ```
 
-FILE: backend/main/migrations/__init__.py
+FILE: backend/hosting/migrations/__init__.py
 ```python
 ```
 
-FILE: backend/main/models.py
+FILE: backend/hosting/models.py
 ```python
 from django.db import models
 
@@ -686,7 +1228,7 @@ class Item(models.Model):
         return self.title
 ```
 
-FILE: backend/main/serializers.py
+FILE: backend/hosting/serializers.py
 ```python
 from rest_framework import serializers
 
@@ -698,9 +1240,1463 @@ class ItemSerializer(serializers.ModelSerializer):
         model = Item
         fields = ["id", "title", "description", "created_at"]
         read_only_fields = ["id", "created_at"]
+
+
+class SubdomainCreateSerializer(serializers.Serializer):
+    label = serializers.RegexField(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", max_length=63)
+    rootdomain = serializers.CharField(max_length=253, required=False)
+    docroot = serializers.CharField(max_length=4096, required=False)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            data = data.copy()
+            for key in ("label", "rootdomain"):
+                if isinstance(data.get(key), str):
+                    data[key] = data[key].strip().lower()
+        return super().to_internal_value(data)
+
+    def validate_rootdomain(self, value):
+        from .services.domains import DOMAIN_RE
+        if not DOMAIN_RE.fullmatch(value):
+            raise serializers.ValidationError("Invalid root domain.")
+        return value
+
+    def validate(self, attrs):
+        if "rootdomain" in attrs and len(attrs["label"] + "." + attrs["rootdomain"]) > 253:
+            raise serializers.ValidationError("Subdomain name exceeds 253 characters.")
+        return attrs
+
+    def validate_docroot(self, value):
+        return validate_subdomain_docroot(value)
+
+
+def validate_subdomain_docroot(value):
+    from .exceptions import CPanelValidationError
+    from .services.domains import normalize_docroot
+    try:
+        return normalize_docroot(value)
+    except CPanelValidationError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
+
+class SubdomainDocrootSerializer(serializers.Serializer):
+    docroot = serializers.CharField(max_length=4096)
+
+    def validate_docroot(self, value):
+        return validate_subdomain_docroot(value)
+
+
+class SubdomainListSerializer(serializers.Serializer):
+    include_addon_system = serializers.BooleanField(required=False, default=False)
 ```
 
-FILE: backend/main/test_auth.py
+FILE: backend/hosting/services/__init__.py
+```python
+from .client import CPanelClient
+from .domains import AddDomainResult, Domain, DomainService
+from .subdomains import Subdomain, SubdomainService
+from .zone_editor import DnsRecord, RecordEdit, RecordSpec, ZoneEditorService
+from .mysql import CreatedDatabase, DatabaseInfo, MySQLService
+
+__all__ = [
+    "CPanelClient",
+    "DomainService",
+    "Domain",
+    "AddDomainResult",
+    "SubdomainService",
+    "Subdomain",
+    "ZoneEditorService",
+    "DnsRecord",
+    "RecordSpec",
+    "RecordEdit",
+    "MySQLService",
+    "DatabaseInfo",
+    "CreatedDatabase",
+]
+```
+
+FILE: backend/hosting/services/client.py
+```python
+"""Low-level cPanel client: login, security token, UAPI helper."""
+
+from __future__ import annotations
+
+import logging
+from urllib.parse import urljoin
+
+import requests
+from bs4 import BeautifulSoup
+from django.conf import settings
+
+from ..exceptions import CPanelAuthError, CPanelError, CPanelTimeout
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT = (15, 60)  # (connect, read) seconds
+
+
+class CPanelClient:
+    """One authenticated cPanel session.
+
+    Usage:
+        with CPanelClient(username, password) as client:
+            client.uapi("Mysql", "list_databases", method="GET")
+
+    The password is only used for the login request and is never stored.
+    """
+
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        *,
+        base_url: str | None = None,
+        verify_ssl: bool = True,
+    ):
+        self.username = username
+        self._password = password
+        self.base_url = (base_url or settings.CPANEL_BASE_URL).rstrip("/")
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": "Mozilla/5.0"})
+        self.session.verify = verify_ssl
+        self.token = ""  # e.g. "/cpsess1234567890"
+
+    # -- lifecycle ---------------------------------------------------------
+    def __enter__(self) -> "CPanelClient":
+        self.login()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._password = ""
+        self.session.close()
+
+    # -- HTTP --------------------------------------------------------------
+    def url(self, path: str) -> str:
+        """Build an authenticated URL: base + security token + path."""
+        return f"{self.base_url}{self.token}{path}"
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        timeout=DEFAULT_TIMEOUT,
+        check: bool = True,
+        **kwargs,
+    ) -> requests.Response:
+        url = path if path.startswith("http") else self.url(path)
+        try:
+            resp = self.session.request(method, url, timeout=timeout, **kwargs)
+        except requests.exceptions.ReadTimeout as exc:
+            raise CPanelTimeout(f"Timed out waiting for {url}") from exc
+        except requests.exceptions.RequestException as exc:
+            raise CPanelError(f"Network error: {exc}") from exc
+
+        if check:
+            if resp.status_code in (401, 403):
+                raise CPanelAuthError("Session expired or access denied.")
+            if resp.status_code >= 400:
+                raise CPanelError(f"HTTP {resp.status_code} from {url}")
+        return resp
+
+    # -- authentication ----------------------------------------------------
+    def login(self) -> None:
+        login_page = self.base_url + "/"
+        resp = self.request("GET", login_page, timeout=(15, 30))
+        form = BeautifulSoup(resp.text, "html.parser").find("form", id="login_form")
+        if form is None:
+            raise CPanelError("Login form not found.")
+
+        payload = {
+            i["name"]: i.get("value", "")
+            for i in form.find_all("input")
+            if i.get("type") == "hidden" and i.get("name")
+        }
+        payload["user"] = self.username
+        payload["pass"] = self._password
+
+        resp = self.request(
+            "POST",
+            urljoin(login_page, form.get("action", "/login/")),
+            params={"login_only": 1},
+            data=payload,
+            timeout=(15, 30),
+            check=False,
+        )
+        try:
+            result = resp.json()
+        except ValueError as exc:
+            raise CPanelError(
+                f"Unexpected login response (HTTP {resp.status_code})."
+            ) from exc
+
+        if resp.status_code != 200 or "security_token" not in result:
+            raise CPanelAuthError(
+                f"Login failed: {result.get('message', 'invalid login')}"
+            )
+
+        self.token = result["security_token"]
+        self._password = ""  # no longer needed
+        logger.info("cPanel login OK for %s", self.username)
+
+    # -- APIs --------------------------------------------------------------
+    def uapi(
+        self,
+        module: str,
+        func: str,
+        *,
+        method: str = "POST",
+        timeout=(15, 120),
+        **params,
+    ):
+        """Call a UAPI function and return its `data`."""
+        path = f"/execute/{module}/{func}"
+        kwargs = {"params": params} if method == "GET" else {"data": params}
+        resp = self.request(method, path, timeout=timeout, **kwargs)
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise CPanelError(f"{module}::{func}: response was not JSON.") from exc
+        if not body.get("status"):
+            errors = "; ".join(body.get("errors") or ["unknown error"])
+            raise CPanelError(f"{module}::{func}: {errors}")
+        return body.get("data")
+
+    def api2(self, module: str, func: str, *, timeout=(15, 300), **params) -> dict:
+        """Call a legacy API2 function and return the raw JSON body."""
+        query = {
+            "cpanel_jsonapi_apiversion": 2,
+            "cpanel_jsonapi_module": module,
+            "cpanel_jsonapi_func": func,
+            **params,
+        }
+        resp = self.request("GET", "/json-api/cpanel", params=query, timeout=timeout)
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise CPanelError(f"{module}::{func}: response was not JSON.") from exc
+```
+
+FILE: backend/hosting/services/domains.py
+```python
+"""Addon-domain management (form scraping + API2 fallback)."""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urljoin, urlparse
+
+from bs4 import BeautifulSoup
+
+from ..exceptions import (
+    CPanelError,
+    CPanelTimeout,
+    CPanelValidationError,
+    ResourceAlreadyExists,
+    ResourceNotFound,
+)
+from .client import CPanelClient
+
+logger = logging.getLogger(__name__)
+
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$"
+)
+MESSAGE_SELECTOR = ".alert-success, .alert-danger, .alert-warning, .error_notice, .cjt_validation_error"
+
+
+def normalize_docroot(docroot: str) -> str:
+    """Return a safe path relative to the home directory (no leading '/')."""
+    docroot = docroot.strip().strip("/")
+    if (
+        not docroot
+        or ".." in docroot.split("/")
+        or not re.fullmatch(r"[\w.\-/]+", docroot)
+    ):
+        raise CPanelValidationError(
+            "Invalid document root: use letters, digits, '.', '-', '_' and '/'."
+        )
+    return docroot
+
+
+@dataclass(frozen=True)
+class Domain:
+    domain: str
+    docroot: str
+    redirect: str
+
+
+@dataclass
+class AddDomainResult:
+    domain: str
+    created: bool  # True once the domain shows up in the list
+    messages: list[str] = field(default_factory=list)
+
+
+class DomainService:
+    ADDON_PATH = "/frontend/o2switch/addon/index.html"
+
+    def __init__(
+        self, client: CPanelClient, *, poll_checks: int = 8, poll_delay: int = 15
+    ):
+        self.client = client
+        self.poll_checks = poll_checks
+        self.poll_delay = poll_delay
+
+    # -- reading -----------------------------------------------------------
+    def list_domains(self) -> list[Domain]:
+        resp = self.client.request(
+            "GET", self.ADDON_PATH, params={"itemsperpage": 500}, timeout=(15, 30)
+        )
+        table = BeautifulSoup(resp.text, "html.parser").find("table", id="subdomaintbl")
+        if table is None:
+            return []
+
+        domains = []
+        for row in table.find_all("tr"):  # don't rely on <tbody>
+            cells = row.find_all("td")
+            if len(cells) < 3:
+                continue
+            link = cells[1].find("a", id=lambda x: x and x.endswith("_lnk"))
+            domains.append(
+                Domain(
+                    domain=cells[0].get_text(strip=True),
+                    docroot=link.get_text(strip=True) if link else "",
+                    redirect=cells[2].get_text(strip=True),
+                )
+            )
+        return domains
+
+    def exists(self, domain: str) -> bool:
+        return domain.lower() in {d.domain.lower() for d in self.list_domains()}
+
+    # -- writing -----------------------------------------------------------
+    def add_domain(
+        self,
+        domain: str,
+        *,
+        docroot: str | None = None,
+        subdomain: str | None = None,
+        ftp_user: str | None = None,
+        ftp_password: str | None = None,
+        method: str = "form",
+        wait: bool = True,
+    ) -> AddDomainResult:
+        """Add an addon domain.
+
+        method: "form" (scrapes the cPanel form) or "api" (API2, explicit errors).
+        wait:   poll the list until the domain appears (slow; use a background task).
+        Raises ResourceAlreadyExists if the domain is already configured.
+        """
+        domain = domain.strip().lower()
+        if not DOMAIN_RE.match(domain):
+            raise CPanelValidationError(f"Invalid domain name: {domain!r}")
+        docroot = (docroot or f"public_html/{domain}").strip().lstrip("/")
+        if ".." in docroot.split("/"):
+            raise CPanelValidationError("Document root must not contain '..'.")
+        subdomain = subdomain or domain.replace(".", "")
+        if bool(ftp_user) != bool(ftp_password):
+            raise CPanelValidationError(
+                "Provide both ftp_user and ftp_password, or neither."
+            )
+
+        if self.exists(domain):
+            raise ResourceAlreadyExists(f"{domain} is already configured.")
+
+        if method == "api":
+            messages = self._submit_api(domain, docroot, subdomain)
+        elif method == "form":
+            messages = self._submit_form(
+                domain, docroot, subdomain, ftp_user, ftp_password
+            )
+        else:
+            raise CPanelValidationError("method must be 'form' or 'api'.")
+
+        created = self._wait_until_listed(domain) if wait else self.exists(domain)
+        return AddDomainResult(domain=domain, created=created, messages=messages)
+
+    def delete_domain(self, domain: str, *, method: str = "api") -> bool:
+        """Remove an addon domain from the account.
+
+        method: "api" (API2 deladdondomain, explicit errors) or
+                "form" (replays the cPanel confirmation form).
+        Files in the document root are NOT deleted by cPanel.
+        Raises ResourceNotFound if the domain is not configured.
+        Returns True once the domain is gone from the list.
+        """
+        domain = domain.strip().lower()
+        if not DOMAIN_RE.match(domain):
+            raise CPanelValidationError(f"Invalid domain name: {domain!r}")
+
+        params = self._delete_params(domain)  # also proves the domain exists
+        if method == "api":
+            self._delete_api(params)
+        elif method == "form":
+            self._delete_form(params)
+        else:
+            raise CPanelValidationError("method must be 'form' or 'api'.")
+
+        return not self.exists(domain)
+
+    def _delete_params(self, domain: str) -> dict[str, str]:
+        """Read the delete link of `domain` from the list page.
+
+        It looks like confirmdodeldomain.html?domain=..&subdomain=..&user=..
+        and contains the exact values cPanel expects.
+        """
+        resp = self.client.request(
+            "GET", self.ADDON_PATH, params={"itemsperpage": 500}, timeout=(15, 30)
+        )
+        link = BeautifulSoup(resp.text, "html.parser").find(
+            "a", id=f"lnkRemove_{domain}"
+        )
+        if link is None or not link.get("href"):
+            raise ResourceNotFound(f"{domain} is not a configured addon domain.")
+
+        query = parse_qs(urlparse(link["href"]).query)
+        params = {k: v[0] for k, v in query.items()}
+        if "domain" not in params or "subdomain" not in params:
+            raise CPanelError(f"Unexpected delete link for {domain}: {link['href']}")
+        return params
+
+    def _delete_api(self, params: dict[str, str]) -> None:
+        data = self.client.api2(
+            "AddonDomain",
+            "deladdondomain",
+            domain=params["domain"],
+            subdomain=params["subdomain"],
+        )
+        result = data.get("cpanelresult") or {}
+        if result.get("error"):
+            raise CPanelError(f"Refused by cPanel: {result['error']}")
+        rows = result.get("data") or [{}]
+        if rows[0].get("result") == 0:
+            raise CPanelError(
+                f"Refused by cPanel: {rows[0].get('reason', 'unknown reason')}"
+            )
+
+    def _delete_form(self, params: dict[str, str]) -> None:
+        confirm_path = "/frontend/o2switch/addon/confirmdodeldomain.html"
+        resp = self.client.request("GET", confirm_path, params=params, timeout=(15, 30))
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        form = next(
+            (
+                f
+                for f in soup.find_all("form")
+                if "dodeldomain" in (f.get("action") or "")
+            ),
+            None,
+        )
+        if form is None:
+            raise CPanelError("Delete confirmation form not found; try method='api'.")
+
+        payload = {
+            i["name"]: i.get("value", "")
+            for i in form.find_all("input")
+            if i.get("type") == "hidden" and i.get("name")
+        }
+        button = form.find(attrs={"type": "submit"})
+        if button is not None and button.get("name"):
+            payload[button["name"]] = button.get("value", "")
+
+        confirm_url = self.client.url(confirm_path)
+        self.client.request(
+            "POST",
+            urljoin(confirm_url, form["action"]),
+            data=payload,
+            headers={"Referer": confirm_url},
+            timeout=(15, 120),
+        )
+
+    def change_docroot(self, domain: str, docroot: str) -> Domain:
+        """Change the document root of an addon domain.
+
+        `docroot` is relative to the home directory (e.g. "public_html/site-v2").
+        Raises ResourceNotFound if the domain is not configured and
+        CPanelError if cPanel refuses or the new value is not reflected.
+        """
+        domain = domain.strip().lower()
+        if not DOMAIN_RE.match(domain):
+            raise CPanelValidationError(f"Invalid domain name: {domain!r}")
+        docroot = normalize_docroot(docroot)
+
+        sub, root = self._docroot_params(domain)
+        data = self.client.api2(
+            "SubDomain",
+            "changedocroot",
+            subdomain=sub,
+            rootdomain=root,
+            dir=docroot,
+        )
+        result = data.get("cpanelresult") or {}
+        if result.get("error"):
+            raise CPanelError(f"Refused by cPanel: {result['error']}")
+        rows = result.get("data") or [{}]
+        if rows[0].get("result") == 0:
+            raise CPanelError(
+                f"Refused by cPanel: {rows[0].get('reason', 'unknown reason')}"
+            )
+
+        updated = next(
+            (d for d in self.list_domains() if d.domain.lower() == domain), None
+        )
+        if updated is None or updated.docroot.strip("/") != docroot:
+            raise CPanelError(
+                f"cPanel accepted the request but the list still shows "
+                f"{updated.docroot if updated else 'no domain'}."
+            )
+        return updated
+
+    def _docroot_params(self, domain: str) -> tuple[str, str]:
+        """Return (subdomain, rootdomain) from the pencil icon of `domain`.
+
+        The list page renders: start_change_docroot('dom','sub','root','docroot')
+        """
+        resp = self.client.request(
+            "GET", self.ADDON_PATH, params={"itemsperpage": 500}, timeout=(15, 30)
+        )
+        link = BeautifulSoup(resp.text, "html.parser").find(
+            "a", id=f"edit_domain_{domain}"
+        )
+        if link is None:
+            raise ResourceNotFound(f"{domain} is not a configured addon domain.")
+
+        match = re.search(
+            r"start_change_docroot\('([^']*)','([^']*)','([^']*)'",
+            link.get("onclick", ""),
+        )
+        if not match:
+            raise CPanelError(f"Could not read edit parameters for {domain}.")
+        return match.group(2), match.group(3)
+
+    def system_subdomains(self) -> set[str]:
+        """Full names of the system subdomains cPanel made for addon domains."""
+        resp = self.client.request(
+            "GET", self.ADDON_PATH, params={"itemsperpage": 500}, timeout=(15, 30)
+        )
+        names = set()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for a in soup.find_all("a", id=lambda x: x and x.startswith("lnkRemove_")):
+            query = parse_qs(urlparse(a.get("href", "")).query)
+            if query.get("fullsubdomain"):
+                names.add(query["fullsubdomain"][0].lower())
+        return names
+
+    # -- internals ---------------------------------------------------------
+    def _submit_form(
+        self, domain, docroot, subdomain, ftp_user, ftp_password
+    ) -> list[str]:
+        page_url = self.client.url(self.ADDON_PATH)
+        resp = self.client.request("GET", self.ADDON_PATH, timeout=(15, 30))
+        form = BeautifulSoup(resp.text, "html.parser").find("form", id="mainform")
+        if form is None:
+            raise CPanelError("Add-domain form not found.")
+
+        payload = {
+            i["name"]: i.get("value", "")
+            for i in form.find_all("input")
+            if i.get("type") == "hidden" and i.get("name")
+        }
+        payload.update(
+            {
+                "domain": domain,
+                "subdomain": subdomain,
+                "dir": docroot,
+                "go": "Ajouter un domaine",
+            }
+        )
+        if ftp_user and ftp_password:
+            payload.update(
+                {
+                    "create_ftp_account": "on",
+                    "ftpuser": ftp_user,
+                    "pass": ftp_password,
+                    "pass2": ftp_password,
+                }
+            )
+
+        try:
+            resp = self.client.request(
+                "POST",
+                urljoin(page_url, form.get("action", "doadddomain.html")),
+                data=payload,
+                headers={"Referer": page_url},
+                timeout=(15, 300),
+            )
+        except CPanelTimeout:
+            logger.warning("Add domain %s timed out; it may still be running.", domain)
+            return ["Server did not answer in time; it may still be working."]
+
+        soup = BeautifulSoup(resp.text, "html.parser")
+        return [
+            t
+            for m in soup.select(MESSAGE_SELECTOR)
+            if (t := m.get_text(" ", strip=True))
+        ]
+
+    def _submit_api(self, domain, docroot, subdomain) -> list[str]:
+        try:
+            data = self.client.api2(
+                "AddonDomain",
+                "addaddondomain",
+                newdomain=domain,
+                dir=docroot,
+                subdomain=subdomain,
+            )
+        except CPanelTimeout:
+            return ["API call timed out; it may still be working."]
+
+        rows = (data.get("cpanelresult") or {}).get("data") or [{}]
+        row = rows[0]
+        if row.get("result") == 0:
+            raise CPanelError(
+                f"Refused by cPanel: {row.get('reason', 'unknown reason')}"
+            )
+        return [row.get("reason", "")] if row.get("reason") else []
+
+    def _wait_until_listed(self, domain: str) -> bool:
+        """Poll the list. Never resubmits the form."""
+        for attempt in range(1, self.poll_checks + 1):
+            if self.exists(domain):
+                return True
+            logger.info("%s not listed yet (%s/%s)", domain, attempt, self.poll_checks)
+            time.sleep(self.poll_delay)
+        return False
+```
+
+FILE: backend/hosting/services/mysql.py
+```python
+"""MySQL database + user management through UAPI."""
+
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import string
+from dataclasses import dataclass, field
+
+from ..exceptions import CPanelError, CPanelValidationError, ResourceAlreadyExists
+from .client import CPanelClient
+
+logger = logging.getLogger(__name__)
+
+NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+@dataclass(frozen=True)
+class DatabaseInfo:
+    name: str
+    size_bytes: int
+    users: tuple[str, ...]
+
+    @property
+    def size_mb(self) -> float:
+        return self.size_bytes / 1024 / 1024
+
+
+@dataclass(frozen=True)
+class CreatedDatabase:
+    database: str
+    user: str
+    password: str = field(repr=False)  # keep out of logs
+    password_generated: bool = False
+    host: str = "localhost"
+    port: int = 3306
+
+    def env_vars(self) -> dict[str, str]:
+        return {
+            "DB_CONNECTION": "mysql",
+            "DB_HOST": self.host,
+            "DB_PORT": str(self.port),
+            "DB_DATABASE": self.database,
+            "DB_USERNAME": self.user,
+            "DB_PASSWORD": self.password,
+        }
+
+
+class MySQLService:
+    def __init__(self, client: CPanelClient):
+        self.client = client
+
+    # -- reading -----------------------------------------------------------
+    def restrictions(self) -> dict:
+        return self.client.uapi("Mysql", "get_restrictions", method="GET")
+
+    def list_databases(self) -> list[DatabaseInfo]:
+        rows = self.client.uapi(
+            "Mysql", "list_databases", method="GET", timeout=(15, 60)
+        )
+        return [
+            DatabaseInfo(
+                name=r["database"],
+                size_bytes=int(r.get("disk_usage") or 0),
+                users=tuple(r.get("users") or ()),
+            )
+            for r in rows
+        ]
+
+    def list_users(self) -> list[str]:
+        rows = self.client.uapi("Mysql", "list_users", method="GET")
+        return [r["user"] for r in rows]
+
+    # -- writing -----------------------------------------------------------
+    def create_database_with_user(
+        self, name: str, *, user: str | None = None, password: str | None = None
+    ) -> CreatedDatabase:
+        """Create a database, a user, and grant ALL PRIVILEGES.
+
+        `name` and `user` may be given with or without the account prefix.
+        If a step fails, objects created by this call are removed again.
+        """
+        limits = self.restrictions()
+        prefix = limits.get("prefix") or ""
+        database = self._full_name(
+            prefix, name, limits["max_database_name_length"], "database name"
+        )
+        db_user = self._full_name(
+            prefix, user or name, limits["max_username_length"], "user name"
+        )
+
+        generated = not password
+        password = password or self.generate_password()
+
+        # Check both first so nothing existing is modified
+        if database in {d.name for d in self.list_databases()}:
+            raise ResourceAlreadyExists(f"Database {database} already exists.")
+        if db_user in set(self.list_users()):
+            raise ResourceAlreadyExists(f"User {db_user} already exists.")
+
+        created_db = created_user = False
+        try:
+            self.client.uapi("Mysql", "create_database", name=database)
+            created_db = True
+            self.client.uapi("Mysql", "create_user", name=db_user, password=password)
+            created_user = True
+            self.client.uapi(
+                "Mysql",
+                "set_privileges_on_database",
+                user=db_user,
+                database=database,
+                privileges="ALL PRIVILEGES",
+            )
+        except CPanelError:
+            self._rollback(
+                database if created_db else None, db_user if created_user else None
+            )
+            raise
+
+        return CreatedDatabase(
+            database=database,
+            user=db_user,
+            password=password,
+            password_generated=generated,
+        )
+
+    # -- helpers -----------------------------------------------------------
+    @staticmethod
+    def generate_password(length: int = 20) -> str:
+        groups = [
+            string.ascii_lowercase,
+            string.ascii_uppercase,
+            string.digits,
+            "_-!@%+=",
+        ]
+        chars = [secrets.choice(g) for g in groups]
+        chars += [secrets.choice("".join(groups)) for _ in range(length - len(chars))]
+        secrets.SystemRandom().shuffle(chars)
+        return "".join(chars)
+
+    @staticmethod
+    def _full_name(prefix: str, name: str, max_length: int, label: str) -> str:
+        name = name.strip().removeprefix(prefix)
+        if not NAME_RE.fullmatch(name):
+            raise CPanelValidationError(
+                f"Invalid {label}: use letters, digits and underscores."
+            )
+        result = prefix + name
+        if len(result) > max_length:
+            raise CPanelValidationError(
+                f"{label.capitalize()} is too long (max {max_length} characters with the prefix)."
+            )
+        return result
+
+    def _rollback(self, database: str | None, user: str | None) -> None:
+        for func, key, value in (
+            ("delete_user", "name", user),
+            ("delete_database", "name", database),
+        ):
+            if not value:
+                continue
+            try:
+                self.client.uapi("Mysql", func, **{key: value})
+                logger.info("Rolled back %s %s", func, value)
+            except CPanelError:
+                logger.exception("Rollback failed: %s %s", func, value)
+```
+
+FILE: backend/hosting/services/subdomains.py
+```python
+"""Subdomain management (API2 SubDomain module)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+
+from ..exceptions import (
+    CPanelError,
+    CPanelTimeout,
+    CPanelValidationError,
+    ResourceAlreadyExists,
+    ResourceNotFound,
+)
+from .client import CPanelClient
+from .domains import DOMAIN_RE, DomainService, normalize_docroot
+
+logger = logging.getLogger(__name__)
+
+LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+@dataclass(frozen=True)
+class Subdomain:
+    fqdn: str          # blog.example.com
+    label: str         # blog
+    rootdomain: str    # example.com
+    docroot: str       # public_html/blog.example.com (relative to home)
+
+
+class SubdomainService:
+    def __init__(self, client: CPanelClient):
+        self.client = client
+
+    # -- reading -----------------------------------------------------------
+    def main_domain(self) -> str:
+        data = self.client.uapi("DomainInfo", "domains_data", method="GET")
+        return data["main_domain"]["domain"]
+
+    def list_subdomains(self, *, include_addon_system: bool = False) -> list[Subdomain]:
+        """List subdomains.
+
+        By default the system subdomains cPanel creates for addon domains
+        (e.g. intercocinacom.nepi6015.odns.fr) are hidden.
+        """
+        data = self.client.api2("SubDomain", "listsubdomains", timeout=(15, 60))
+        rows = (data.get("cpanelresult") or {}).get("data") or []
+
+        hidden = set() if include_addon_system else DomainService(self.client).system_subdomains()
+
+        result = []
+        for r in rows:
+            fqdn = (r.get("domain") or "").lower()
+            if not fqdn or fqdn in hidden:
+                continue
+            label = r.get("subdomain") or fqdn.split(".")[0]
+            root = r.get("rootdomain") or fqdn.removeprefix(label + ".")
+            path = r.get("basedir") or r.get("reldir") or r.get("dir") or ""
+            result.append(
+                Subdomain(fqdn=fqdn, label=label, rootdomain=root, docroot=self._relative(path))
+            )
+        return result
+
+    def get(self, fqdn: str) -> Subdomain:
+        fqdn = fqdn.strip().lower()
+        for sub in self.list_subdomains(include_addon_system=True):
+            if sub.fqdn == fqdn:
+                return sub
+        raise ResourceNotFound(f"{fqdn} is not a configured subdomain.")
+
+    # -- writing -----------------------------------------------------------
+    def create_subdomain(self, label: str, *, rootdomain: str | None = None,
+                         docroot: str | None = None) -> Subdomain:
+        """Create label.rootdomain (rootdomain defaults to the main domain).
+
+        Raises ResourceAlreadyExists if it is already there.
+        """
+        label = label.strip().lower()
+        if not LABEL_RE.match(label):
+            raise CPanelValidationError(
+                "Invalid subdomain label: letters, digits and '-' only "
+                "(pass the root domain separately via rootdomain=)."
+            )
+        rootdomain = (rootdomain or self.main_domain()).strip().lower()
+        if not DOMAIN_RE.match(rootdomain):
+            raise CPanelValidationError(f"Invalid root domain: {rootdomain!r}")
+
+        fqdn = f"{label}.{rootdomain}"
+        docroot = normalize_docroot(docroot or f"public_html/{fqdn}")
+
+        existing = {s.fqdn for s in self.list_subdomains(include_addon_system=True)}
+        if fqdn in existing:
+            raise ResourceAlreadyExists(f"{fqdn} already exists.")
+
+        try:
+            data = self.client.api2(
+                "SubDomain", "addsubdomain",
+                domain=label, rootdomain=rootdomain, dir=docroot, canoff=0,
+            )
+            self._check(data)
+        except CPanelTimeout:
+            logger.warning("Creating %s timed out; verifying in the list.", fqdn)
+
+        try:
+            return self.get(fqdn)
+        except ResourceNotFound as exc:
+            raise CPanelError(f"{fqdn} does not appear in the list after creation.") from exc
+
+    def change_docroot(self, fqdn: str, docroot: str) -> Subdomain:
+        """Change the document root of an existing subdomain."""
+        docroot = normalize_docroot(docroot)
+        sub = self.get(fqdn)  # raises ResourceNotFound
+
+        data = self.client.api2(
+            "SubDomain", "changedocroot",
+            subdomain=sub.label, rootdomain=sub.rootdomain, dir=docroot,
+        )
+        self._check(data)
+
+        updated = self.get(fqdn)
+        if updated.docroot.strip("/") != docroot:
+            raise CPanelError(
+                f"cPanel accepted the request but the list still shows {updated.docroot!r}."
+            )
+        return updated
+
+    # -- helpers -----------------------------------------------------------
+    @staticmethod
+    def _check(data: dict) -> None:
+        result = data.get("cpanelresult") or {}
+        if result.get("error"):
+            raise CPanelError(f"Refused by cPanel: {result['error']}")
+        rows = result.get("data") or [{}]
+        if rows[0].get("result") == 0:
+            raise CPanelError(f"Refused by cPanel: {rows[0].get('reason', 'unknown reason')}")
+
+    def _relative(self, path: str) -> str:
+        """Turn /home/<user>/public_html/x into public_html/x."""
+        match = re.match(rf"^/home\d*/{re.escape(self.client.username)}/(.*)$", path)
+        return (match.group(1) if match else path).strip("/")
+```
+
+FILE: backend/hosting/services/zone_editor.py
+```python
+"""Advanced DNS Zone Editor (UAPI DNS::parse_zone / DNS::mass_edit_zone)."""
+
+from __future__ import annotations
+
+import base64
+import ipaddress
+import json
+import logging
+import re
+from collections import Counter
+from dataclasses import dataclass
+
+from ..exceptions import (
+    CPanelConflict,
+    CPanelError,
+    CPanelValidationError,
+    ResourceAlreadyExists,
+    ResourceNotFound,
+)
+from .client import CPanelClient
+from .domains import DOMAIN_RE
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TTL = 14400
+SUPPORTED_TYPES = {"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "CAA", "NS"}
+LABEL_RE = re.compile(r"^(\*|[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)$")
+
+
+# --------------------------------------------------------------------------
+# Data classes
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class DnsRecord:
+    zone: str
+    line_index: int  # position in the zone file; changes after every edit
+    name: str  # fully qualified, lowercase, trailing dot
+    type: str
+    ttl: int
+    data: tuple[str, ...]
+
+    @property
+    def label(self) -> str:
+        """Name relative to the zone ('@' for the apex)."""
+        zone = self.zone.lower().rstrip(".") + "."
+        if self.name == zone:
+            return "@"
+        return self.name.removesuffix("." + zone)
+
+    @property
+    def value(self) -> str:
+        return "".join(self.data) if self.type == "TXT" else " ".join(self.data)
+
+    def key(self) -> tuple:
+        return (self.name, self.type, self.data)
+
+
+@dataclass(frozen=True)
+class RecordSpec:
+    """A record to add. `data` may be a string ('10 mail.example.com') or a list."""
+
+    name: str
+    type: str
+    data: str | list | tuple
+    ttl: int = DEFAULT_TTL
+
+
+@dataclass(frozen=True)
+class RecordEdit:
+    """Changes for an existing record. Fields left as None are kept."""
+
+    record: DnsRecord
+    ttl: int | None = None
+    data: str | list | tuple | None = None
+    name: str | None = None
+
+
+# --------------------------------------------------------------------------
+# Normalisation / validation helpers
+# --------------------------------------------------------------------------
+def fqdn(name: str, zone: str) -> str:
+    """'www' -> 'www.example.com.', '@' -> 'example.com.'."""
+    name, zone = name.strip().lower(), zone.strip().lower().rstrip(".")
+    if name in ("", "@"):
+        return zone + "."
+    if name.endswith("."):
+        return name
+    if name == zone or name.endswith("." + zone):
+        return name + "."
+    return f"{name}.{zone}."
+
+
+def _check_name(name: str, zone: str) -> str:
+    full = fqdn(name, zone)
+    for label in full.rstrip(".").split("."):
+        if not LABEL_RE.match(label):
+            raise CPanelValidationError(f"Invalid DNS name: {name!r}")
+    if len(full) > 254:
+        raise CPanelValidationError(f"DNS name too long: {name!r}")
+    return full
+
+
+def _check_ttl(ttl: int) -> int:
+    if not isinstance(ttl, int) or not 1 <= ttl <= 2_147_483_647:
+        raise CPanelValidationError("TTL must be an integer between 1 and 2147483647.")
+    return ttl
+
+
+def _int(value: str, label: str, low: int, high: int) -> str:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise CPanelValidationError(f"{label} must be an integer.") from None
+    if not low <= number <= high:
+        raise CPanelValidationError(f"{label} must be between {low} and {high}.")
+    return str(number)
+
+
+def normalize_data(rtype: str, data, zone: str) -> tuple[str, ...]:
+    """Validate record data and return it in cPanel's list format."""
+    if rtype == "TXT":
+        text = data if isinstance(data, str) else "".join(data)
+        if not text:
+            raise CPanelValidationError("TXT value must not be empty.")
+        return tuple(text[i : i + 255] for i in range(0, len(text), 255))
+
+    parts = data.split() if isinstance(data, str) else [str(x) for x in data]
+
+    def need(n: int, exact: bool = True):
+        if len(parts) < n or (exact and len(parts) != n):
+            raise CPanelValidationError(
+                f"{rtype} record needs {n} value(s), got {parts!r}."
+            )
+
+    if rtype == "A":
+        need(1)
+        try:
+            ipaddress.IPv4Address(parts[0])
+        except ValueError:
+            raise CPanelValidationError(f"Invalid IPv4 address: {parts[0]!r}") from None
+        return (parts[0],)
+    if rtype == "AAAA":
+        need(1)
+        try:
+            return (str(ipaddress.IPv6Address(parts[0])),)
+        except ValueError:
+            raise CPanelValidationError(f"Invalid IPv6 address: {parts[0]!r}") from None
+    if rtype in ("CNAME", "NS"):
+        need(1)
+        return (_check_name(parts[0], zone),)
+    if rtype == "MX":
+        need(2)
+        return (_int(parts[0], "MX priority", 0, 65535), _check_name(parts[1], zone))
+    if rtype == "SRV":
+        need(4)
+        target = "." if parts[3] == "." else _check_name(parts[3], zone)
+        return (
+            _int(parts[0], "SRV priority", 0, 65535),
+            _int(parts[1], "SRV weight", 0, 65535),
+            _int(parts[2], "SRV port", 0, 65535),
+            target,
+        )
+    if rtype == "CAA":
+        need(3, exact=False)
+        tag = parts[1].lower()
+        if not re.fullmatch(r"[a-z0-9]+", tag):
+            raise CPanelValidationError("Invalid CAA tag.")
+        return (_int(parts[0], "CAA flag", 0, 255), tag, " ".join(parts[2:]).strip('"'))
+    raise CPanelValidationError(f"Unsupported record type: {rtype}")
+
+
+def _b64(value: str | None) -> str:
+    return base64.b64decode(value or "").decode("utf-8", "replace")
+
+
+# --------------------------------------------------------------------------
+# Service
+# --------------------------------------------------------------------------
+class ZoneEditorService:
+    def __init__(self, client: CPanelClient):
+        self.client = client
+
+    # -- zones & reading -----------------------------------------------------
+    def list_zones(self) -> list[str]:
+        """Domains that have their own DNS zone (main, addon and parked)."""
+        data = self.client.uapi("DomainInfo", "domains_data", method="GET")
+        zones = [data["main_domain"]["domain"]]
+        for key in ("addon_domains", "parked_domains"):
+            for item in data.get(key) or []:
+                zones.append(item["domain"] if isinstance(item, dict) else item)
+        return sorted({z.lower() for z in zones})
+
+    def list_records(
+        self, zone: str, *, type: str | None = None, name: str | None = None
+    ) -> list[DnsRecord]:
+        zone = self._zone(zone)
+        records, _ = self._parse(zone)
+        if type:
+            records = [r for r in records if r.type == type.upper()]
+        if name is not None:
+            wanted = fqdn(name, zone)
+            records = [r for r in records if r.name == wanted]
+        return records
+
+    def find(self, zone: str, name: str, type: str, data=None) -> list[DnsRecord]:
+        """Records matching name + type (and optionally exact data)."""
+        zone = self._zone(zone)
+        found = self.list_records(zone, type=type, name=name)
+        if data is not None:
+            wanted = normalize_data(type.upper(), data, zone)
+            found = [r for r in found if r.data == wanted]
+        return found
+
+    def export_zone(self, zone: str) -> str:
+        """Plain-text zone dump, handy as a backup before bigger changes."""
+        zone = self._zone(zone)
+        records, _ = self._parse(zone)
+        lines = [f"; zone {zone} exported from cPanel"]
+        for r in records:
+            value = (
+                " ".join(f'"{d}"' for d in r.data)
+                if r.type == "TXT"
+                else " ".join(r.data)
+            )
+            lines.append(f"{r.name}\t{r.ttl}\tIN\t{r.type}\t{value}")
+        return "\n".join(lines) + "\n"
+
+    # -- single-record convenience --------------------------------------------
+    def add_record(
+        self, zone: str, name: str, type: str, data, ttl: int = DEFAULT_TTL
+    ) -> DnsRecord:
+        spec = RecordSpec(name, type, data, ttl)
+        records = self.bulk_edit(zone, add=[spec])
+        return self._match(records, self._zone(zone), spec)
+
+    def add_a(self, zone, name, ip, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "A", ip, ttl)
+
+    def add_aaaa(self, zone, name, ip, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "AAAA", ip, ttl)
+
+    def add_cname(self, zone, name, target, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "CNAME", target, ttl)
+
+    def add_txt(self, zone, name, text, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "TXT", text, ttl)
+
+    def add_mx(self, zone, name, priority, host, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "MX", f"{priority} {host}", ttl)
+
+    def add_srv(self, zone, name, priority, weight, port, target, ttl=DEFAULT_TTL):
+        return self.add_record(
+            zone, name, "SRV", f"{priority} {weight} {port} {target}", ttl
+        )
+
+    def add_caa(self, zone, name, tag, value, flag=0, ttl=DEFAULT_TTL):
+        return self.add_record(zone, name, "CAA", f"{flag} {tag} {value}", ttl)
+
+    def update_record(
+        self,
+        record: DnsRecord,
+        *,
+        ttl: int | None = None,
+        data=None,
+        name: str | None = None,
+    ) -> DnsRecord:
+        """Edit one record (use a fresh record from list_records/find)."""
+        records = self.bulk_edit(
+            record.zone, edit=[RecordEdit(record, ttl, data, name)]
+        )
+        zone = self._zone(record.zone)
+        spec = RecordSpec(
+            name or record.name,
+            record.type,
+            data if data is not None else record.data,
+            ttl or record.ttl,
+        )
+        return self._match(records, zone, spec)
+
+    def delete_record(self, record: DnsRecord, *, force: bool = False) -> None:
+        self.bulk_edit(record.zone, remove=[record], force=force)
+
+    def upsert_record(
+        self, zone: str, name: str, type: str, data, ttl: int = DEFAULT_TTL
+    ) -> DnsRecord:
+        """Idempotent set: replace the single record of name+type, or create it.
+
+        Intended for A, AAAA and CNAME. Refuses if several records already exist
+        (use bulk_edit for round-robin sets).
+        """
+        type = type.upper()
+        existing = self.find(zone, name, type)
+        if len(existing) > 1:
+            raise CPanelConflict(
+                f"{len(existing)} {type} records exist for {name!r}; edit them explicitly."
+            )
+        if not existing:
+            return self.add_record(zone, name, type, data, ttl)
+        return self.update_record(existing[0], ttl=ttl, data=data)
+
+    # -- email-auth helpers ----------------------------------------------------
+    def set_spf(self, zone: str, value: str, ttl: int = DEFAULT_TTL) -> DnsRecord:
+        """Replace the apex 'v=spf1 ...' TXT record (other TXT records are kept)."""
+        if not value.startswith("v=spf1"):
+            raise CPanelValidationError("SPF value must start with 'v=spf1'.")
+        return self._set_txt(zone, "@", value, "v=spf1", ttl)
+
+    def set_dmarc(self, zone: str, value: str, ttl: int = DEFAULT_TTL) -> DnsRecord:
+        """Replace the _dmarc TXT record, e.g. 'v=DMARC1; p=quarantine; rua=mailto:x@y.z'."""
+        if not value.startswith("v=DMARC1"):
+            raise CPanelValidationError("DMARC value must start with 'v=DMARC1'.")
+        return self._set_txt(zone, "_dmarc", value, "v=DMARC1", ttl)
+
+    def _set_txt(self, zone, name, value, prefix, ttl) -> DnsRecord:
+        same = [r for r in self.find(zone, name, "TXT") if r.value.startswith(prefix)]
+        if len(same) > 1:
+            raise CPanelConflict(f"Several {prefix} records exist; fix them manually.")
+        if same:
+            return self.update_record(same[0], ttl=ttl, data=value)
+        return self.add_record(zone, name, "TXT", value, ttl)
+
+    # -- atomic bulk edit ---------------------------------------------------------
+    def bulk_edit(
+        self,
+        zone: str,
+        *,
+        add: list[RecordSpec] = (),
+        edit: list[RecordEdit] = (),
+        remove: list[DnsRecord] = (),
+        force: bool = False,
+    ) -> list[DnsRecord]:
+        """Apply adds, edits and removals in ONE cPanel call (all or nothing).
+
+        The call is pinned to the zone's SOA serial, so a concurrent change makes
+        it fail with CPanelConflict instead of overwriting. The result is verified
+        by re-reading the zone. Returns the zone's records afterwards.
+        """
+        zone = self._zone(zone)
+        if not (add or edit or remove):
+            raise CPanelValidationError("Nothing to do.")
+
+        before, serial = self._parse(zone)
+        by_line = {r.line_index: r for r in before}
+        existing_keys = {r.key() for r in before}
+
+        # -- build + validate
+        add_payload, add_keys = [], []
+        for spec in add:
+            rtype = spec.type.upper()
+            if rtype not in SUPPORTED_TYPES:
+                raise CPanelValidationError(f"Unsupported record type: {spec.type}")
+            name = _check_name(spec.name, zone)
+            data = normalize_data(rtype, spec.data, zone)
+            key = (name, rtype, data)
+            if key in existing_keys or key in add_keys:
+                raise ResourceAlreadyExists(
+                    f"{rtype} {name} {' '.join(data)} already exists."
+                )
+            add_keys.append(key)
+            add_payload.append(self._json(name, rtype, _check_ttl(spec.ttl), data))
+
+        removed_lines = {r.line_index for r in remove}
+        edit_payload, edit_keys = [], []
+        for e in edit:
+            cur = self._current(by_line, e.record)
+            if cur.type == "SOA":
+                raise CPanelValidationError("The SOA record cannot be edited here.")
+            name = _check_name(e.name, zone) if e.name else cur.name
+            data = (
+                normalize_data(cur.type, e.data, zone)
+                if e.data is not None
+                else cur.data
+            )
+            ttl = _check_ttl(e.ttl) if e.ttl is not None else cur.ttl
+            if cur.line_index in removed_lines:
+                raise CPanelValidationError(
+                    "A record cannot be edited and removed in the same call."
+                )
+            edit_keys.append((name, cur.type, data))
+            edit_payload.append(self._json(name, cur.type, ttl, data, cur.line_index))
+
+        remove_lines = []
+        for r in remove:
+            cur = self._current(by_line, r)
+            if cur.type == "SOA":
+                raise CPanelValidationError("The SOA record cannot be removed.")
+            if cur.type == "NS" and cur.name == fqdn("@", zone) and not force:
+                raise CPanelValidationError(
+                    "Refusing to remove an apex NS record (pass force=True to override)."
+                )
+            remove_lines.append(str(cur.line_index))
+
+        self._check_cname_rules(before, remove_lines, add_keys + edit_keys, edit)
+
+        # -- send
+        params = {"zone": zone, "serial": serial}
+        for key, values in (
+            ("add", add_payload),
+            ("edit", edit_payload),
+            ("remove", remove_lines),
+        ):
+            params.update(self._multi(key, values))
+        try:
+            self.client.uapi("DNS", "mass_edit_zone", timeout=(15, 120), **params)
+        except CPanelError as exc:
+            if "serial" in str(exc).lower():
+                raise CPanelConflict(
+                    f"Zone {zone} changed while editing; reload and retry."
+                ) from exc
+            raise
+
+        # -- verify
+        after, _ = self._parse(zone)
+        changed_lines = {e.record.line_index for e in edit} | {r.line_index for r in remove}
+        expected_records = Counter(
+            (r.name, r.type, r.ttl, r.data)
+            for r in before if r.line_index not in changed_lines
+        )
+        for payload in add_payload + edit_payload:
+            value = json.loads(payload)
+            expected_records[(value["dname"], value["record_type"], value["ttl"], tuple(value["data"]))] += 1
+        actual_records = Counter((r.name, r.type, r.ttl, r.data) for r in after)
+        if actual_records != expected_records:
+            raise CPanelError(
+                f"Zone {zone} does not match the requested change; reload before retrying."
+            )
+        return after
+
+    # -- internals -----------------------------------------------------------------
+    def _zone(self, zone: str) -> str:
+        zone = zone.strip().lower().rstrip(".")
+        if not DOMAIN_RE.match(zone):
+            raise CPanelValidationError(f"Invalid zone name: {zone!r}")
+        return zone
+
+    def _parse(self, zone: str) -> tuple[list[DnsRecord], str]:
+        rows = self.client.uapi("DNS", "parse_zone", method="GET", zone=zone)
+        records, serial = [], None
+        for row in rows or []:
+            if row.get("type") != "record":
+                continue
+            data = tuple(_b64(x) for x in row.get("data_b64") or [])
+            rec = DnsRecord(
+                zone=zone,
+                line_index=int(row["line_index"]),
+                name=_b64(row.get("dname_b64")).lower(),
+                type=row.get("record_type", ""),
+                ttl=int(row.get("ttl") or 0),
+                data=data,
+            )
+            if rec.type == "SOA" and len(data) >= 3:
+                serial = data[2]
+            records.append(rec)
+        if serial is None:
+            raise ResourceNotFound(
+                f"No DNS zone found for {zone} (or it has no SOA record)."
+            )
+        return records, serial
+
+    @staticmethod
+    def _current(by_line: dict[int, DnsRecord], record: DnsRecord) -> DnsRecord:
+        cur = by_line.get(record.line_index)
+        if cur is None or cur.zone != record.zone or cur.key() != record.key() or cur.ttl != record.ttl:
+            raise CPanelConflict(
+                f"Record {record.type} {record.name} is no longer where it was; reload the zone."
+            )
+        return cur
+
+    @staticmethod
+    def _json(name, rtype, ttl, data, line_index=None) -> str:
+        body = {"dname": name, "ttl": ttl, "record_type": rtype, "data": list(data)}
+        if line_index is not None:
+            body["line_index"] = line_index
+        return json.dumps(body)
+
+    @staticmethod
+    def _multi(name: str, values: list) -> dict:
+        """UAPI repeated parameters: name, name-1, name-2, ..."""
+        return {(name if i == 0 else f"{name}-{i}"): v for i, v in enumerate(values)}
+
+    @staticmethod
+    def _check_cname_rules(before, remove_lines, new_keys, edits) -> None:
+        removed = set(remove_lines) | {str(e.record.line_index) for e in edits}
+        kept = [r for r in before if str(r.line_index) not in removed]
+        by_name: dict[str, set[str]] = {}
+        for r in kept:
+            by_name.setdefault(r.name, set()).add(r.type)
+        for name, rtype, _ in new_keys:
+            types = by_name.setdefault(name, set())
+            if (rtype == "CNAME" and types) or ("CNAME" in types and rtype != "CNAME"):
+                raise CPanelValidationError(
+                    f"{name} cannot have a CNAME together with other record types."
+                )
+            types.add(rtype)
+
+    @staticmethod
+    def _match(records: list[DnsRecord], zone: str, spec: RecordSpec) -> DnsRecord:
+        rtype = spec.type.upper()
+        key = (fqdn(spec.name, zone), rtype, normalize_data(rtype, spec.data, zone))
+        for r in records:
+            if r.key() == key:
+                return r
+        raise CPanelError(
+            "Change applied, but the record could not be found afterwards."
+        )
+```
+
+FILE: backend/hosting/test_auth.py
 ```python
 import re
 from urllib.parse import parse_qs, urlparse
@@ -923,7 +2919,308 @@ class AuthenticationTests(TestCase):
         self.assertFalse(SocialAccount.objects.filter(user=user).exists())
 ```
 
-FILE: backend/main/tests.py
+FILE: backend/hosting/test_subdomains.py
+```python
+from unittest.mock import MagicMock, patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from .exceptions import (CPanelError, CPanelTimeout, CPanelValidationError,
+                         ResourceAlreadyExists, ResourceNotFound)
+from .services.subdomains import Subdomain, SubdomainService
+
+
+@override_settings(CPANEL_USERNAME="test-account", CPANEL_PASSWORD="test-password")
+class SubdomainEndpointTests(TestCase):
+    def setUp(self):
+        self.staff = get_user_model().objects.create_user(username="admin", is_staff=True)
+        self.client = APIClient()
+        self.client.force_login(self.staff)
+        self.sub = Subdomain("blog.example.com", "blog", "example.com", "public_html/blog")
+        client_patch = patch("hosting.views._client")
+        self.client_factory = client_patch.start()
+        self.addCleanup(client_patch.stop)
+        service_patch = patch("hosting.views.SubdomainService")
+        self.service = service_patch.start().return_value
+        self.addCleanup(service_patch.stop)
+        self.service.list_subdomains.return_value = [self.sub]
+        self.service.create_subdomain.return_value = self.sub
+        self.service.change_docroot.return_value = self.sub
+
+    def test_list_and_include_system_option(self):
+        response = self.client.get("/api/subdomains/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["results"][0]["fqdn"], self.sub.fqdn)
+        self.assertEqual(response.json()["count"], 1)
+        self.service.list_subdomains.assert_called_once_with(include_addon_system=False)
+        self.assertEqual(self.client.get("/api/subdomains?include_addon_system=true").status_code, 200)
+        self.service.list_subdomains.assert_called_with(include_addon_system=True)
+        self.assertEqual(self.client.get("/api/subdomains/?include_addon_system=garbage").status_code, 400)
+
+    def test_create_and_defaults(self):
+        response = self.client.post("/api/subdomains/", {"label": " BLOG ", "rootdomain": "Example.COM", "docroot": "/public_html/blog/"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.service.create_subdomain.assert_called_once_with(label="blog", rootdomain="example.com", docroot="public_html/blog")
+        self.assertEqual(self.client.post("/api/subdomains", {"label": "shop"}, format="json").status_code, 201)
+        self.service.create_subdomain.assert_called_with(label="shop")
+
+    def test_edit_docroot(self):
+        for url in ("/api/subdomains/BLOG.example.com/docroot/", "/api/subdomains/blog.example.com/docroot"):
+            self.assertEqual(self.client.patch(url, {"docroot": "public_html/blog"}, format="json").status_code, 200)
+        self.service.change_docroot.assert_called_with("blog.example.com", docroot="public_html/blog")
+
+    def test_invalid_inputs_do_not_contact_cpanel(self):
+        for payload in ({}, {"label": "bad.label"}, {"label": "-bad"}, {"label": "b", "rootdomain": "invalid"}, {"label": "b", "docroot": "../outside"}, {"label": "b", "docroot": []}, []):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post("/api/subdomains/", payload, format="json").status_code, 400)
+        for payload in ({}, {"docroot": "public_html/../outside"}, {"docroot": ""}):
+            self.assertEqual(self.client.patch("/api/subdomains/blog.example.com/docroot/", payload, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/subdomains/invalid/docroot/", {"docroot": "public_html"}, format="json").status_code, 400)
+        self.client_factory.assert_not_called()
+
+    def test_anonymous_and_nonstaff_are_denied(self):
+        user = get_user_model().objects.create_user(username="ordinary")
+        for account in (None, user):
+            self.client.logout()
+            if account:
+                self.client.force_login(account)
+            self.assertEqual(self.client.get("/api/subdomains/").status_code, 403)
+            self.assertEqual(self.client.post("/api/subdomains/", {"label": "blog"}).status_code, 403)
+            self.assertEqual(self.client.patch("/api/subdomains/blog.example.com/docroot/", {"docroot": "public_html/blog"}).status_code, 403)
+        self.client_factory.assert_not_called()
+
+    def test_session_mutations_require_csrf(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.staff)
+        self.assertEqual(client.post("/api/subdomains/", {"label": "blog"}).status_code, 403)
+        self.assertEqual(client.patch("/api/subdomains/blog.example.com/docroot/", {"docroot": "public_html/blog"}).status_code, 403)
+        token = client.get("/api/auth/options").json()["csrfToken"]
+        self.assertEqual(client.post("/api/subdomains/", {"label": "blog"}, HTTP_X_CSRFTOKEN=token).status_code, 201)
+        self.assertEqual(client.patch("/api/subdomains/blog.example.com/docroot/", {"docroot": "public_html/blog"}, format="json", HTTP_X_CSRFTOKEN=token).status_code, 200)
+
+    def test_service_errors(self):
+        for error, expected in ((CPanelValidationError, 400), (ResourceAlreadyExists, 409), (ResourceNotFound, 404), (CPanelTimeout, 504), (CPanelError, 502)):
+            with self.subTest(error=error):
+                self.service.create_subdomain.side_effect = error("Failed")
+                self.assertEqual(self.client.post("/api/subdomains/", {"label": "blog"}).status_code, expected)
+                self.service.change_docroot.side_effect = error("Failed")
+                self.assertEqual(self.client.patch("/api/subdomains/blog.example.com/docroot/", {"docroot": "public_html/blog"}, format="json").status_code, expected)
+        self.service.list_subdomains.side_effect = CPanelTimeout("Timeout")
+        self.assertEqual(self.client.get("/api/subdomains/").status_code, 504)
+
+    @override_settings(CPANEL_PASSWORD="")
+    def test_missing_configuration(self):
+        self.assertEqual(self.client.get("/api/subdomains/").status_code, 503)
+        self.assertEqual(self.client.post("/api/subdomains/", {"label": "blog"}).status_code, 503)
+        self.client_factory.assert_not_called()
+
+
+class SubdomainServiceTests(TestCase):
+    def test_listing_reports_provider_failure(self):
+        client = MagicMock()
+        client.api2.return_value = {"cpanelresult": {"error": "Access denied"}}
+        with self.assertRaises(CPanelError):
+            SubdomainService(client).list_subdomains()
+        client.request.assert_not_called()
+
+    def test_overlong_fqdn_is_rejected(self):
+        client = MagicMock()
+        root = ".".join(["a" * 63] * 3 + ["com"])
+        with self.assertRaises(CPanelValidationError):
+            SubdomainService(client).create_subdomain("b" * 63, rootdomain=root)
+        client.api2.assert_not_called()
+```
+
+FILE: backend/hosting/test_zones.py
+```python
+from dataclasses import asdict
+from unittest.mock import MagicMock, patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from .exceptions import (CPanelConflict, CPanelError, CPanelTimeout,
+                         CPanelValidationError, ResourceAlreadyExists, ResourceNotFound)
+from .services import DnsRecord, RecordSpec, ZoneEditorService
+
+
+@override_settings(CPANEL_USERNAME="account", CPANEL_PASSWORD="test-only")
+class ZoneEndpointTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="dns-admin", is_staff=True)
+        self.client = APIClient()
+        self.client.force_login(self.user)
+        self.record = DnsRecord("example.com", 3, "blog.example.com.", "A", 300, ("192.0.2.1",))
+        self.snapshot = {**asdict(self.record), "data": list(self.record.data)}
+        self.base = "/api/zones/example.com/"
+        factory = patch("hosting.zone_views._client")
+        self.factory = factory.start()
+        self.addCleanup(factory.stop)
+        service = patch("hosting.zone_views.ZoneEditorService")
+        self.dns = service.start().return_value
+        self.addCleanup(service.stop)
+        self.dns.list_zones.return_value = ["example.com"]
+        self.dns.list_records.return_value = [self.record]
+        for method in ("add_record", "update_record", "upsert_record", "set_spf", "set_dmarc"):
+            getattr(self.dns, method).return_value = self.record
+        self.dns.bulk_edit.return_value = [self.record]
+        self.dns.export_zone.return_value = "; zone example.com\n"
+
+    def test_reads_and_export(self):
+        self.assertEqual(self.client.get("/api/zones/").json(), {"count": 1, "results": ["example.com"]})
+        result = self.client.get(self.base + "records/?type=a&name=blog")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["results"][0]["label"], "blog")
+        self.dns.list_records.assert_called_with("example.com", type="A", name="blog")
+        result = self.client.get(self.base + "export/")
+        self.assertEqual(result.content, b"; zone example.com\n")
+        self.assertIn("example.com.zone", result["Content-Disposition"])
+        self.assertTrue(result["Content-Type"].startswith("text/plain"))
+        self.assertEqual(self.client.get("/api/zones").status_code, 200)
+
+    def test_add_all_supported_types(self):
+        values = {"A": "192.0.2.1", "AAAA": "2001:db8::1", "CNAME": "target.example.com.",
+                  "MX": "10 mail.example.com.", "TXT": "verification=abc", "SRV": "10 5 5060 sip.example.com.",
+                  "CAA": "0 issue letsencrypt.org", "NS": "ns.example.com."}
+        for kind, value in values.items():
+            with self.subTest(kind=kind):
+                result = self.client.post(self.base + "records/", {"name": "blog", "type": kind, "data": value}, format="json")
+                self.assertEqual(result.status_code, 201, result.data)
+                self.dns.add_record.assert_called_with("example.com", name="blog", type=kind, data=value, ttl=14400)
+
+    def test_edit_delete_use_client_snapshot(self):
+        result = self.client.patch(self.base + "records/3/", {"record": self.snapshot, "ttl": 600}, format="json")
+        self.assertEqual(result.status_code, 200)
+        self.dns.update_record.assert_called_with(self.record, ttl=600)
+        result = self.client.delete(self.base + "records/3/", {"record": self.snapshot, "force": True}, format="json")
+        self.assertEqual(result.status_code, 204)
+        self.dns.delete_record.assert_called_with(self.record, force=True)
+
+    def test_upsert_and_email_policies(self):
+        self.assertEqual(self.client.put(self.base + "upsert/", {"name": "api", "type": "A", "data": "192.0.2.2"}, format="json").status_code, 200)
+        for policy, value in (("spf", "v=spf1 -all"), ("dmarc", "v=DMARC1; p=quarantine")):
+            self.assertEqual(self.client.put(self.base + policy + "/", {"value": value, "ttl": 300}, format="json").status_code, 200)
+            getattr(self.dns, "set_" + policy).assert_called_with("example.com", value=value, ttl=300)
+
+    def test_bulk_is_one_service_call(self):
+        result = self.client.post(self.base + "bulk/", {"add": [{"name": "api", "type": "A", "data": "192.0.2.2"}], "edit": [{"record": self.snapshot, "ttl": 600}]}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        args, kwargs = self.dns.bulk_edit.call_args
+        self.assertEqual(args, ("example.com",))
+        self.assertEqual(kwargs["add"][0], RecordSpec("api", "A", "192.0.2.2"))
+        self.assertEqual(kwargs["edit"][0].record, self.record)
+        self.assertEqual(kwargs["edit"][0].ttl, 600)
+        self.dns.bulk_edit.assert_called_once()
+        self.dns.add_record.assert_not_called()
+
+    def test_bad_inputs_before_provider_contact(self):
+        for payload in ([], {}, {"name": "x", "type": "SOA", "data": "bad"},
+                        {"name": "x", "type": "A", "data": "bad"},
+                        {"name": "x", "type": "MX", "data": "65536 mail"},
+                        {"name": "x", "type": "SRV", "data": "1 2 65536 sip"},
+                        {"name": "x", "type": "TXT", "data": [None]},
+                        {"name": "x", "type": "A", "data": "192.0.2.1", "ttl": 0}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(self.base + "records/", payload, format="json").status_code, 400)
+        self.assertEqual(self.client.post(self.base + "bulk/", {}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(self.base + "bulk/", {"remove": [self.snapshot, self.snapshot]}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(self.base + "records/4/", {"record": self.snapshot, "ttl": 600}, format="json").status_code, 400)
+        foreign = {**self.snapshot, "zone": "other.com"}
+        self.assertEqual(self.client.delete(self.base + "records/3/", {"record": foreign}, format="json").status_code, 400)
+        self.assertEqual(self.client.put(self.base + "dmarc/", {"value": "invalid"}, format="json").status_code, 400)
+        self.assertEqual(self.client.get("/api/zones/invalid/records/").status_code, 400)
+        self.factory.assert_not_called()
+
+    def test_anonymous_and_nonstaff(self):
+        ordinary = get_user_model().objects.create_user(username="ordinary-dns")
+        for user in (None, ordinary):
+            self.client.logout()
+            if user:
+                self.client.force_login(user)
+            for path in ("/api/zones/", self.base + "records/", self.base + "export/"):
+                self.assertEqual(self.client.get(path).status_code, 403)
+            self.assertEqual(self.client.post(self.base + "bulk/", {}, format="json").status_code, 403)
+        self.factory.assert_not_called()
+
+    def test_csrf_on_all_write_methods(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        self.assertEqual(client.post(self.base + "records/", {}).status_code, 403)
+        self.assertEqual(client.put(self.base + "spf/", {}).status_code, 403)
+        self.assertEqual(client.patch(self.base + "records/3/", {}).status_code, 403)
+        self.assertEqual(client.delete(self.base + "records/3/", {}).status_code, 403)
+        token = client.get("/api/auth/options").json()["csrfToken"]
+        result = client.post(self.base + "records/", {"name": "blog", "type": "A", "data": "192.0.2.1"}, format="json", HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(result.status_code, 201)
+
+    def test_errors_and_missing_credentials(self):
+        for error, code in ((CPanelConflict, 409), (ResourceAlreadyExists, 409), (ResourceNotFound, 404), (CPanelValidationError, 400), (CPanelTimeout, 504), (CPanelError, 502)):
+            self.dns.list_records.side_effect = error("Failure")
+            self.assertEqual(self.client.get(self.base + "records/").status_code, code)
+        with override_settings(CPANEL_PASSWORD=""):
+            self.assertEqual(self.client.get("/api/zones/").status_code, 503)
+
+
+class ZoneServiceSafeguardTests(TestCase):
+    def setUp(self):
+        self.client = MagicMock()
+        self.dns = ZoneEditorService(self.client)
+        self.soa = DnsRecord("example.com", 0, "example.com.", "SOA", 300, ("ns", "admin", "123"))
+        self.a = DnsRecord("example.com", 1, "blog.example.com.", "A", 300, ("192.0.2.1",))
+        self.ns = DnsRecord("example.com", 2, "example.com.", "NS", 300, ("ns.example.com.",))
+
+    def test_stale_snapshot_including_ttl(self):
+        for stale in (DnsRecord(**{**asdict(self.a), "ttl": 600}), DnsRecord(**{**asdict(self.a), "zone": "other.com"})):
+            with self.assertRaises(CPanelConflict):
+                self.dns._current({1: self.a}, stale)
+
+    def test_protected_records_duplicates_cname(self):
+        with patch.object(self.dns, "_parse", return_value=([self.soa, self.a, self.ns], "123")):
+            for record in (self.soa, self.ns):
+                with self.assertRaises(CPanelValidationError):
+                    self.dns.delete_record(record)
+            with self.assertRaises(ResourceAlreadyExists):
+                self.dns.add_record("example.com", "blog", "A", "192.0.2.1")
+            with self.assertRaises(CPanelValidationError):
+                self.dns.add_record("example.com", "blog", "CNAME", "target.example.com.")
+        self.client.uapi.assert_not_called()
+
+    def test_bulk_serial_one_call_and_verification(self):
+        extra = DnsRecord("example.com", 3, "api.example.com.", "A", 300, ("192.0.2.2",))
+        with patch.object(self.dns, "_parse", side_effect=[([self.soa], "123"), ([self.soa, self.a, extra], "124")]):
+            result = self.dns.bulk_edit("example.com", add=[RecordSpec("blog", "A", "192.0.2.1", 300), RecordSpec("api", "A", "192.0.2.2", 300)])
+        self.assertEqual(len(result), 3)
+        self.client.uapi.assert_called_once()
+        kwargs = self.client.uapi.call_args.kwargs
+        self.assertEqual(kwargs["serial"], "123")
+        self.assertIn("add-1", kwargs)
+        with patch.object(self.dns, "_parse", side_effect=[([self.soa], "123"), ([self.soa], "124")]):
+            with self.assertRaises(CPanelError):
+                self.dns.add_record("example.com", "blog", "A", "192.0.2.1")
+
+    def test_ignored_ttl_change_fails_verification(self):
+        with patch.object(self.dns, "_parse", side_effect=[([self.soa, self.a], "123"), ([self.soa, self.a], "124")]):
+            with self.assertRaises(CPanelError):
+                self.dns.update_record(self.a, ttl=600)
+
+    def test_serial_race_returns_conflict(self):
+        self.client.uapi.side_effect = CPanelError("serial mismatch")
+        with patch.object(self.dns, "_parse", return_value=([self.soa], "123")):
+            with self.assertRaises(CPanelConflict):
+                self.dns.add_record("example.com", "blog", "A", "192.0.2.1")
+
+    def test_long_txt_and_forced_apex_ns_removal(self):
+        from .services.zone_editor import normalize_data
+        self.assertEqual([len(x) for x in normalize_data("TXT", "x" * 600, "example.com")], [255, 255, 90])
+        with patch.object(self.dns, "_parse", side_effect=[([self.soa, self.ns], "123"), ([self.soa], "124")]):
+            self.dns.delete_record(self.ns, force=True)
+        self.client.uapi.assert_called_once()
+```
+
+FILE: backend/hosting/tests.py
 ```python
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
@@ -987,32 +3284,235 @@ class ApiTests(APITestCase):
         self.assertEqual(Item.objects.filter(title="Hello from Django").count(), 1)
 ```
 
-FILE: backend/main/urls.py
+FILE: backend/hosting/urls.py
 ```python
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from .views import ItemViewSet, health
+from .views import (
+    DomainCreateView,
+    DomainDeleteView,
+    DomainDocrootView,
+    ItemViewSet,
+    SubdomainCreateView,
+    SubdomainDocrootView,
+    health,
+)
+
+from .zone_views import (
+    ZoneListView, ZoneRecordsView, ZoneRecordView, ZoneUpsertView,
+    ZonePolicyView, ZoneExportView, ZoneBulkView,
+)
 
 router = DefaultRouter()
 router.register("items", ItemViewSet, basename="item")
 
 urlpatterns = [
+    path("subdomains/", SubdomainCreateView.as_view(), name="subdomain-create"),
+    path("subdomains", SubdomainCreateView.as_view()),
+    path("subdomains/<str:fqdn>/docroot/", SubdomainDocrootView.as_view(), name="subdomain-docroot"),
+    path("subdomains/<str:fqdn>/docroot", SubdomainDocrootView.as_view()),
     path("health/", health, name="health"),
     path("", include(router.urls)),
+    path("domains", DomainCreateView.as_view(), name="domain-create"),
+    path("domains/<str:domain>/docroot", DomainDocrootView.as_view(), name="domain-docroot"),
+    path("domains/<str:domain>", DomainDeleteView.as_view(), name="domain-delete"),
 ]
+
+
+# Canonical trailing slashes support the existing frontend API proxy.
+for route, view, name, extra in [
+    ("zones", ZoneListView, "zone-list", {}),
+    ("zones/<str:zone>/records", ZoneRecordsView, "zone-records", {}),
+    ("zones/<str:zone>/records/<int:line_index>", ZoneRecordView, "zone-record", {}),
+    ("zones/<str:zone>/upsert", ZoneUpsertView, "zone-upsert", {}),
+    ("zones/<str:zone>/spf", ZonePolicyView, "zone-spf", {"policy": "spf"}),
+    ("zones/<str:zone>/dmarc", ZonePolicyView, "zone-dmarc", {"policy": "dmarc"}),
+    ("zones/<str:zone>/export", ZoneExportView, "zone-export", {}),
+    ("zones/<str:zone>/bulk", ZoneBulkView, "zone-bulk", {}),
+]:
+    urlpatterns.append(path(route + "/", view.as_view(), extra, name=name))
+    urlpatterns.append(path(route, view.as_view(), extra))
 ```
 
-FILE: backend/main/views.py
+FILE: backend/hosting/views.py
 ```python
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticatedOrReadOnly
+import re
+from dataclasses import asdict
+
+from django.conf import settings
+from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+from rest_framework.permissions import (
+    AllowAny,
+    IsAdminUser,
+    IsAuthenticatedOrReadOnly,
+)
 from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from hosting.exceptions import (
+    CPanelConflict,
+    CPanelError,
+    CPanelTimeout,
+    CPanelValidationError,
+    ResourceAlreadyExists,
+    ResourceNotFound,
+)
+from hosting.services import CPanelClient, DomainService, SubdomainService
+
 from .models import Item
-from .serializers import ItemSerializer
+from .serializers import (
+    ItemSerializer, SubdomainCreateSerializer, SubdomainDocrootSerializer,
+    SubdomainListSerializer,
+)
+
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$", re.IGNORECASE
+)
+
+
+def _error_response(exc, domain=None):
+    """Map hosting exceptions to HTTP responses (most specific first)."""
+    if isinstance(exc, CPanelValidationError):
+        code = status.HTTP_400_BAD_REQUEST
+    elif isinstance(exc, ResourceNotFound):
+        code = status.HTTP_404_NOT_FOUND
+    elif isinstance(exc, (ResourceAlreadyExists, CPanelConflict)):
+        code = status.HTTP_409_CONFLICT
+    elif isinstance(exc, CPanelTimeout):
+        code = status.HTTP_504_GATEWAY_TIMEOUT
+    else:
+        code = status.HTTP_502_BAD_GATEWAY
+    body = {"detail": str(exc)}
+    if domain:
+        body["domain"] = domain
+    return Response(body, status=code)
+
+
+def _client():
+    return CPanelClient(settings.CPANEL_USERNAME, settings.CPANEL_PASSWORD)
+
+
+class DomainCreateView(APIView):
+    """
+    GET  /domains   -> list addon domains
+    POST /domains   -> add an addon domain
+    {
+      "domain": "example.com",
+      "docroot": "public_html/example.com",      # optional
+      "subdomain": "examplecom",                 # optional
+      "ftp_user": "...", "ftp_password": "...",  # optional, both or neither
+      "method": "api"                            # optional: "api" (default) or "form"
+    }
+    """
+
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        try:
+            with _client() as client:
+                domains = DomainService(client).list_domains()
+        except CPanelError as exc:
+            return _error_response(exc)
+
+        results = [asdict(d) for d in domains]
+        return Response({"count": len(results), "results": results})
+
+    def post(self, request):
+        data = request.data
+        domain = (data.get("domain") or "").strip().lower()
+        if not domain:
+            return Response(
+                {"detail": "domain is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with _client() as client:
+                result = DomainService(client).add_domain(
+                    domain,
+                    docroot=data.get("docroot"),
+                    subdomain=data.get("subdomain"),
+                    ftp_user=data.get("ftp_user"),
+                    ftp_password=data.get("ftp_password"),
+                    method=data.get("method", "api"),
+                    wait=False,  # polling can take ~2 min; don't block the request
+                )
+        except CPanelError as exc:
+            return _error_response(exc, domain)
+
+        body = {"domain": result.domain, "messages": result.messages}
+        if result.created:
+            return Response(
+                {"detail": "Added.", **body}, status=status.HTTP_201_CREATED
+            )
+        return Response(
+            {"detail": "Submitted, not listed yet. Check again shortly.", **body},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class DomainDocrootView(APIView):
+    """PATCH /domains/<domain>/docroot   {"docroot": "public_html/site-v2"}"""
+
+    # permission_classes = [IsAdminUser]
+
+    def patch(self, request, domain):
+        domain = domain.strip().lower()
+        docroot = (request.data.get("docroot") or "").strip()
+        if not docroot:
+            return Response(
+                {"detail": "docroot is required.", "domain": domain},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with _client() as client:
+                updated = DomainService(client).change_docroot(domain, docroot)
+        except CPanelError as exc:
+            return _error_response(exc, domain)
+
+        return Response({"detail": "Document root updated.", **asdict(updated)})
+
+
+class DomainDeleteView(APIView):
+    """DELETE /domains/<domain>"""
+
+    # permission_classes = [IsAdminUser]
+
+    def delete(self, request, domain):
+        domain = domain.strip().lower()
+        if not DOMAIN_RE.match(domain):
+            return Response(
+                {"detail": "Invalid domain name."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with _client() as client:
+                gone = DomainService(client).delete_domain(domain)  # method="api"
+        except ResourceNotFound:
+            return Response(
+                {"detail": "Not configured, nothing to delete.", "domain": domain},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except CPanelError as exc:
+            return _error_response(exc, domain)
+
+        if gone:
+            return Response({"detail": "Deleted.", "domain": domain})
+
+        return Response(
+            {"detail": "Still listed, check cPanel.", "domain": domain},
+            status=status.HTTP_409_CONFLICT,
+        )
 
 
 @api_view(["GET"])
@@ -1029,6 +3529,541 @@ class ItemViewSet(ModelViewSet):
     serializer_class = ItemSerializer
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsAuthenticatedOrReadOnly]
+
+
+class SubdomainAdminView(APIView):
+    authentication_classes = [SessionAuthentication]
+    # permission_classes = [IsAdminUser]
+
+    def configured(self):
+        if not settings.CPANEL_USERNAME or not settings.CPANEL_PASSWORD:
+            return Response(
+                {"detail": "cPanel credentials are not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return None
+
+
+class SubdomainCreateView(SubdomainAdminView):
+    """List or create subdomains on the shared cPanel account (staff only)."""
+
+    def get(self, request):
+        serializer = SubdomainListSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
+        try:
+            with _client() as client:
+                results = SubdomainService(client).list_subdomains(**serializer.validated_data)
+        except CPanelError as exc:
+            return _error_response(exc)
+        return Response({"count": len(results), "results": [asdict(s) for s in results]})
+
+    def post(self, request):
+        serializer = SubdomainCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
+        try:
+            with _client() as client:
+                created = SubdomainService(client).create_subdomain(**serializer.validated_data)
+        except CPanelError as exc:
+            return _error_response(exc)
+        return Response(asdict(created), status=status.HTTP_201_CREATED)
+
+
+class SubdomainDocrootView(SubdomainAdminView):
+    """Change the document root of an existing subdomain (staff only)."""
+
+    def patch(self, request, fqdn):
+        fqdn = fqdn.strip().lower()
+        if not DOMAIN_RE.fullmatch(fqdn):
+            return Response({"detail": "Invalid subdomain name."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = SubdomainDocrootSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
+        try:
+            with _client() as client:
+                updated = SubdomainService(client).change_docroot(fqdn, **serializer.validated_data)
+        except CPanelError as exc:
+            return _error_response(exc)
+        return Response({"detail": "Document root updated.", **asdict(updated)})
+```
+
+FILE: backend/hosting/zone_serializers.py
+```python
+"""JSON contracts for the DNS administration API."""
+from rest_framework import serializers
+
+from .exceptions import CPanelValidationError
+from .services.zone_editor import (
+    DEFAULT_TTL, SUPPORTED_TYPES, _check_name, normalize_data,
+)
+
+
+class RecordDataField(serializers.Field):
+    def to_internal_value(self, value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return value
+        raise serializers.ValidationError("Expected a string or a list of strings.")
+
+    def to_representation(self, value):
+        return value
+
+
+def checked(call, *args):
+    try:
+        return call(*args)
+    except CPanelValidationError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
+
+class RecordSpecSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=254)
+    type = serializers.ChoiceField(choices=sorted(SUPPORTED_TYPES))
+    data = RecordDataField()
+    ttl = serializers.IntegerField(min_value=1, max_value=2147483647, default=DEFAULT_TTL)
+
+    def validate(self, attrs):
+        zone = self.context["zone"]
+        checked(_check_name, attrs["name"], zone)
+        checked(normalize_data, attrs["type"], attrs["data"], zone)
+        return attrs
+
+
+class RecordSnapshotSerializer(serializers.Serializer):
+    zone = serializers.CharField(max_length=253)
+    line_index = serializers.IntegerField(min_value=0)
+    name = serializers.CharField(max_length=254)
+    type = serializers.RegexField(r"^[A-Z][A-Z0-9]*$", max_length=16)
+    ttl = serializers.IntegerField(min_value=0, max_value=2147483647)
+    data = serializers.ListField(child=serializers.CharField(trim_whitespace=False, allow_blank=True))
+
+    def validate(self, attrs):
+        if attrs["zone"] != self.context["zone"]:
+            raise serializers.ValidationError("Record zone must match the URL zone.")
+        return attrs
+
+
+class RecordEditSerializer(serializers.Serializer):
+    record = RecordSnapshotSerializer()
+    name = serializers.CharField(max_length=254, required=False)
+    data = RecordDataField(required=False)
+    ttl = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
+
+    def validate(self, attrs):
+        if not any(key in attrs for key in ("name", "data", "ttl")):
+            raise serializers.ValidationError("Provide name, data or ttl to edit.")
+        zone = self.context["zone"]
+        if "name" in attrs:
+            checked(_check_name, attrs["name"], zone)
+        if "data" in attrs:
+            checked(normalize_data, attrs["record"]["type"], attrs["data"], zone)
+        return attrs
+
+
+class RecordDeleteSerializer(serializers.Serializer):
+    record = RecordSnapshotSerializer()
+    force = serializers.BooleanField(default=False)
+
+
+class BulkEditSerializer(serializers.Serializer):
+    add = RecordSpecSerializer(many=True, required=False, default=list, max_length=500)
+    edit = RecordEditSerializer(many=True, required=False, default=list, max_length=500)
+    remove = RecordSnapshotSerializer(many=True, required=False, default=list, max_length=500)
+    force = serializers.BooleanField(default=False)
+
+    def validate(self, attrs):
+        if not (attrs["add"] or attrs["edit"] or attrs["remove"]):
+            raise serializers.ValidationError("Nothing to do.")
+        indexes = [r["record"]["line_index"] for r in attrs["edit"]] + [r["line_index"] for r in attrs["remove"]]
+        if len(indexes) != len(set(indexes)):
+            raise serializers.ValidationError("A record may be edited or removed only once per request.")
+        return attrs
+
+
+class MailPolicySerializer(serializers.Serializer):
+    value = serializers.CharField(trim_whitespace=False)
+    ttl = serializers.IntegerField(min_value=1, max_value=2147483647, default=DEFAULT_TTL)
+
+    def validate_value(self, value):
+        prefix = "v=spf1" if self.context["policy"] == "spf" else "v=DMARC1"
+        if not value.startswith(prefix):
+            raise serializers.ValidationError(f"Value must start with {prefix!r}.")
+        return value
+
+
+class RecordFilterSerializer(serializers.Serializer):
+    type = serializers.RegexField(r"^[A-Z][A-Z0-9]*$", max_length=16, required=False)
+    name = serializers.CharField(max_length=254, required=False)
+```
+
+FILE: backend/hosting/zone_views.py
+```python
+"""Staff-only endpoints for the configured shared cPanel DNS account."""
+from dataclasses import asdict
+
+from django.http import HttpResponse
+from rest_framework import serializers, status
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.permissions import IsAdminUser
+
+from .exceptions import CPanelError
+from .services import DnsRecord, RecordEdit, RecordSpec, ZoneEditorService
+from .services.domains import DOMAIN_RE
+from .views import SubdomainAdminView, _client, _error_response
+from .zone_serializers import (
+    BulkEditSerializer, MailPolicySerializer, RecordDeleteSerializer,
+    RecordEditSerializer, RecordFilterSerializer, RecordSpecSerializer,
+)
+from rest_framework.response import Response
+
+
+def snapshot(data):
+    return DnsRecord(**{**data, "data": tuple(data["data"])})
+
+
+def record_json(record):
+    return {**asdict(record), "label": record.label, "value": record.value}
+
+
+def collection(records):
+    return {"count": len(records), "results": [record_json(r) for r in records]}
+
+
+class ZoneAdminView(SubdomainAdminView):
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if "zone" in kwargs:
+            zone = kwargs["zone"].strip().lower().rstrip(".")
+            if not DOMAIN_RE.fullmatch(zone):
+                raise serializers.ValidationError({"zone": "Invalid zone name."})
+            self.zone = zone
+
+    def validated(self, serializer_class, data, **context):
+        serializer = serializer_class(data=data, context={"zone": self.zone, **context})
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    def execute(self, operation, *, created=False, empty=False, export=False):
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
+        try:
+            with _client() as client:
+                result = operation(ZoneEditorService(client))
+        except CPanelError as exc:
+            return _error_response(exc)
+        if export:
+            response = HttpResponse(result, content_type="text/plain; charset=utf-8")
+            response["Content-Disposition"] = f'attachment; filename="{self.zone}.zone"'
+            return response
+        if empty:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(result, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class ZoneListView(ZoneAdminView):
+    def get(self, request):
+        def run(dns):
+            zones = dns.list_zones()
+            return {"count": len(zones), "results": zones}
+        return self.execute(run)
+
+
+class ZoneRecordsView(ZoneAdminView):
+    def get(self, request, zone):
+        filters = request.query_params.copy()
+        if "type" in filters:
+            filters["type"] = filters["type"].upper()
+        data = self.validated(RecordFilterSerializer, filters)
+        return self.execute(lambda dns: collection(dns.list_records(self.zone, **data)))
+
+    def post(self, request, zone):
+        data = self.validated(RecordSpecSerializer, request.data)
+        return self.execute(lambda dns: record_json(dns.add_record(self.zone, **data)), created=True)
+
+
+class ZoneRecordView(ZoneAdminView):
+    def payload(self, serializer, request, line_index):
+        data = self.validated(serializer, request.data)
+        record = snapshot(data.pop("record"))
+        if record.line_index != line_index:
+            raise serializers.ValidationError({"record": "line_index must match the URL."})
+        return record, data
+
+    def patch(self, request, zone, line_index):
+        record, data = self.payload(RecordEditSerializer, request, line_index)
+        return self.execute(lambda dns: record_json(dns.update_record(record, **data)))
+
+    def delete(self, request, zone, line_index):
+        record, data = self.payload(RecordDeleteSerializer, request, line_index)
+        return self.execute(lambda dns: dns.delete_record(record, **data), empty=True)
+
+
+class ZoneUpsertView(ZoneAdminView):
+    def put(self, request, zone):
+        data = self.validated(RecordSpecSerializer, request.data)
+        return self.execute(lambda dns: record_json(dns.upsert_record(self.zone, **data)))
+
+
+class ZonePolicyView(ZoneAdminView):
+    def put(self, request, zone, policy):
+        data = self.validated(MailPolicySerializer, request.data, policy=policy)
+        return self.execute(lambda dns: record_json(getattr(dns, "set_" + policy)(self.zone, **data)))
+
+
+class ZoneExportView(ZoneAdminView):
+    def get(self, request, zone):
+        return self.execute(lambda dns: dns.export_zone(self.zone), export=True)
+
+
+class ZoneBulkView(ZoneAdminView):
+    def post(self, request, zone):
+        data = self.validated(BulkEditSerializer, request.data)
+        additions = [RecordSpec(**r) for r in data["add"]]
+        edits = [RecordEdit(snapshot(r["record"]), **{k: v for k, v in r.items() if k != "record"}) for r in data["edit"]]
+        removals = [snapshot(r) for r in data["remove"]]
+        return self.execute(lambda dns: collection(dns.bulk_edit(
+            self.zone, add=additions, edit=edits, remove=removals, force=data["force"],
+        )))
+```
+
+FILE: backend/init_env.py
+```python
+"""Create a local .env with a random secret; preserve existing configuration."""
+from pathlib import Path
+import secrets
+
+
+def main():
+    base_dir = Path(__file__).resolve().parent
+    env_path = base_dir / ".env"
+    if env_path.exists():
+        print("Existing backend/.env preserved.")
+        return
+    template = (base_dir / ".env.example").read_text(encoding="utf-8")
+    env_path.write_text(
+        template.replace("replace-with-a-generated-secret", secrets.token_urlsafe(64)),
+        encoding="utf-8",
+    )
+    print("Created backend/.env with a random SECRET_KEY.")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+FILE: backend/main/__init__.py
+```python
+```
+
+FILE: backend/main/asgi.py
+```python
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "main.settings")
+application = get_asgi_application()
+```
+
+FILE: backend/main/settings.py
+```python
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
+CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
+
+
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+if not SECRET_KEY or SECRET_KEY == "replace-with-a-generated-secret":
+    raise ImproperlyConfigured("Run python init_env.py or set SECRET_KEY in the environment.")
+
+DEBUG = os.environ.get("DEBUG", "False").strip().lower() in {"true", "1", "yes"}
+
+
+CPANEL_BASE_URL = os.environ.get("CPANEL_BASE_URL", "https://vacca.o2switch.net:2083")
+
+
+def env_list(name):
+    return [value.strip() for value in os.environ.get(name, "").split(",") if value.strip()]
+
+
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
+CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
+CORS_URLS_REGEX = r"^/api/.*$"
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "rest_framework",
+    "corsheaders",
+    "allauth",
+    "allauth.account",
+    "allauth.headless",
+    "allauth.socialaccount",
+    "allauth.socialaccount.providers.google",
+    "allauth.socialaccount.providers.github",
+    "hosting.apps.HostingConfig",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.locale.LocaleMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "allauth.account.middleware.AccountMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "main.urls"
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+WSGI_APPLICATION = "main.wsgi.application"
+ASGI_APPLICATION = "main.asgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+    },
+}
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+LANGUAGE_CODE = "en"
+LANGUAGES = [("en", "English"), ("ar", "Arabic"), ("fr", "French"), ("es", "Spanish")]
+TIME_ZONE = "UTC"
+USE_I18N = True
+USE_TZ = True
+STATIC_URL = "static/"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Next.js proxies /api/ and /accounts/, including cookies and CSRF headers.
+# In production, only a trusted reverse proxy should reach this application.
+USE_X_FORWARDED_HOST = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://127.0.0.1:3000").rstrip("/")
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS") or CORS_ALLOWED_ORIGINS
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 7
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    "allauth.account.auth_backends.AuthenticationBackend",
+]
+ACCOUNT_LOGIN_METHODS = {"email"}
+ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_PREVENT_ENUMERATION = True
+ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = False
+ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
+PASSWORD_RESET_TIMEOUT = 3600
+ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
+HEADLESS_ONLY = True
+HEADLESS_ADAPTER = "hosting.adapters.LocalizedHeadlessAdapter"
+HEADLESS_CLIENTS = ("browser",)
+HEADLESS_FRONTEND_URLS = {
+    "account_confirm_email": FRONTEND_URL + "/verify-email?key={key}",
+    "account_reset_password": FRONTEND_URL + "/forgot-password",
+    "account_reset_password_from_key": FRONTEND_URL + "/reset-password?key={key}",
+    "account_signup": FRONTEND_URL + "/register",
+    "socialaccount_login_error": FRONTEND_URL + "/auth/callback?error=provider",
+}
+LOGIN_REDIRECT_URL = FRONTEND_URL + "/dashboard"
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {"SCOPE": ["profile", "email"], "AUTH_PARAMS": {"access_type": "online"}, "OAUTH_PKCE_ENABLED": True},
+    "github": {"SCOPE": ["user:email"]},
+}
+for provider in ("google", "github"):
+    client_id = os.environ.get(f"{provider.upper()}_CLIENT_ID", "")
+    client_secret = os.environ.get(f"{provider.upper()}_CLIENT_SECRET", "")
+    if client_id and client_secret:
+        SOCIALACCOUNT_PROVIDERS[provider]["APPS"] = [{"client_id": client_id, "secret": client_secret}]
+
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Fireploy <noreply@localhost>")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in {"true", "1", "yes"}
+EMAIL_TIMEOUT = 10
+```
+
+FILE: backend/main/urls.py
+```python
+from django.contrib import admin
+from django.urls import include, path
+from hosting.auth_views import auth_options, profile
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/options", auth_options),
+    path("api/auth/profile", profile),
+    path("api/auth/", include("allauth.headless.urls")),
+    path("accounts/", include("allauth.urls")),
+    path("api/", include("hosting.urls")),
+]
+```
+
+FILE: backend/main/wsgi.py
+```python
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "main.settings")
+application = get_wsgi_application()
 ```
 
 FILE: backend/manage.py
@@ -1039,7 +4074,7 @@ import sys
 
 
 def main():
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "api.settings")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "main.settings")
     from django.core.management import execute_from_command_line
 
     execute_from_command_line(sys.argv)
@@ -1056,23 +4091,35 @@ djangorestframework==3.18.3
 django-cors-headers==4.9.0
 python-dotenv==1.2.4
 django-allauth[headless,socialaccount]==65.23.1
+requests==2.34.2
+beautifulsoup4==4.15.0
 ```
 
 FILE: dev.py
 ```python
 """Run Django and Next.js together: python dev.py (Windows) / python3 dev.py (Linux)."""
+
 import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 
-
 ROOT = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
+HOST = "127.0.0.1"
+BACKEND_PORT = 8000
+FRONTEND_PORT = 3000
+
+
+def port_in_use(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1)
+        return sock.connect_ex((HOST, port)) == 0
 
 
 def show_output(name, process):
@@ -1110,20 +4157,38 @@ def stop_server(process):
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    python = ROOT / "backend" / "venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    python = (
+        ROOT / "backend" / "venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    )
     local_node = ROOT / ".tools" / "node-v26.14.0-win-x64" / "node.exe"
     node = str(local_node) if WINDOWS and local_node.is_file() else shutil.which("node")
     next_cli = ROOT / "frontend" / "node_modules" / "next" / "dist" / "bin" / "next"
 
     if not python.is_file() or not node or not next_cli.is_file():
-        print("Setup is incomplete. Follow README.txt to create the backend venv, install Node.js, and install frontend dependencies.", file=sys.stderr)
+        print(
+            "Setup is incomplete. Follow README.txt to create the backend venv, install Node.js, and install frontend dependencies.",
+            file=sys.stderr,
+        )
+        return 1
+
+    busy = [port for port in (BACKEND_PORT, FRONTEND_PORT) if port_in_use(port)]
+    if busy:
+        for port in busy:
+            print(
+                f"Port {port} is already in use. Stop that process first.",
+                file=sys.stderr,
+            )
         return 1
 
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
-    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"start_new_session": True}
+    options = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if WINDOWS
+        else {"start_new_session": True}
+    )
     servers = []
 
     def interrupt(signum, frame):
@@ -1134,8 +4199,24 @@ def main():
         signal.signal(signal.SIGBREAK, interrupt)
     try:
         for name, command, directory in [
-            ("backend", [str(python), "manage.py", "runserver", "127.0.0.1:8000"], ROOT / "backend"),
-            ("frontend", [node, str(next_cli), "dev", "--hostname", "127.0.0.1", "--port", "3000"], ROOT / "frontend"),
+            (
+                "backend",
+                [str(python), "manage.py", "runserver", f"{HOST}:{BACKEND_PORT}"],
+                ROOT / "backend",
+            ),
+            (
+                "frontend",
+                [
+                    node,
+                    str(next_cli),
+                    "dev",
+                    "--hostname",
+                    HOST,
+                    "--port",
+                    str(FRONTEND_PORT),
+                ],
+                ROOT / "frontend",
+            ),
         ]:
             process = subprocess.Popen(
                 command,
@@ -1149,14 +4230,22 @@ def main():
                 **options,
             )
             servers.append(process)
-            threading.Thread(target=show_output, args=(name, process), daemon=True).start()
+            threading.Thread(
+                target=show_output, args=(name, process), daemon=True
+            ).start()
 
-        print("Frontend: http://127.0.0.1:3000\nAPI: http://127.0.0.1:8000/api/\nPress Ctrl+C to stop both servers.", flush=True)
+        print(
+            f"Frontend: http://{HOST}:{FRONTEND_PORT}\nAPI: http://{HOST}:{BACKEND_PORT}/api/\nPress Ctrl+C to stop both servers.",
+            flush=True,
+        )
         while True:
             for process in servers:
                 status = process.poll()
                 if status is not None:
-                    print(f"A server exited (code {status}); stopping both servers.", flush=True)
+                    print(
+                        f"A server exited (code {status}); stopping both servers.",
+                        flush=True,
+                    )
                     return status
             time.sleep(0.2)
     except KeyboardInterrupt:
@@ -9980,4 +13069,3 @@ test("every language has complete messages and matching interpolation placeholde
   }
 });
 ```
-

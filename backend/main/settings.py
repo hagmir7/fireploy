@@ -4,14 +4,23 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
+CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
+
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 if not SECRET_KEY or SECRET_KEY == "replace-with-a-generated-secret":
     raise ImproperlyConfigured("Run python init_env.py or set SECRET_KEY in the environment.")
 
 DEBUG = os.environ.get("DEBUG", "False").strip().lower() in {"true", "1", "yes"}
+
+
+CPANEL_BASE_URL = os.environ.get("CPANEL_BASE_URL", "https://vacca.o2switch.net:2083")
 
 
 def env_list(name):
@@ -37,7 +46,7 @@ INSTALLED_APPS = [
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
     "allauth.socialaccount.providers.github",
-    "main.apps.MainConfig",
+    "hosting.apps.HostingConfig",
 ]
 
 MIDDLEWARE = [
@@ -53,7 +62,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = "api.urls"
+ROOT_URLCONF = "main.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
@@ -68,8 +77,8 @@ TEMPLATES = [
         },
     },
 ]
-WSGI_APPLICATION = "api.wsgi.application"
-ASGI_APPLICATION = "api.asgi.application"
+WSGI_APPLICATION = "main.wsgi.application"
+ASGI_APPLICATION = "main.asgi.application"
 
 DATABASES = {
     "default": {
@@ -118,7 +127,7 @@ ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
 PASSWORD_RESET_TIMEOUT = 3600
 ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
 HEADLESS_ONLY = True
-HEADLESS_ADAPTER = "main.adapters.LocalizedHeadlessAdapter"
+HEADLESS_ADAPTER = "hosting.adapters.LocalizedHeadlessAdapter"
 HEADLESS_CLIENTS = ("browser",)
 HEADLESS_FRONTEND_URLS = {
     "account_confirm_email": FRONTEND_URL + "/verify-email?key={key}",

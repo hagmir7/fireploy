@@ -1,12 +1,12 @@
+from django.contrib import admin
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
-
-from .views import ItemViewSet, health
-
-router = DefaultRouter()
-router.register("items", ItemViewSet, basename="item")
+from hosting.auth_views import auth_options, profile
 
 urlpatterns = [
-    path("health/", health, name="health"),
-    path("", include(router.urls)),
+    path("admin/", admin.site.urls),
+    path("api/auth/options", auth_options),
+    path("api/auth/profile", profile),
+    path("api/auth/", include("allauth.headless.urls")),
+    path("accounts/", include("allauth.urls")),
+    path("api/", include("hosting.urls")),
 ]
