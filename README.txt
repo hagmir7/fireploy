@@ -253,6 +253,12 @@ preserves an existing file. Development settings are:
   CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 DEBUG is parsed as a boolean; comma-separated lists are stripped of whitespace.
+With DEBUG=True, only allauth failed-login lockouts are disabled for local
+development. With DEBUG=False, production keeps allauth default failed-login
+limits and their error message. General login, signup and password-reset rate
+limits remain active in both modes. Restart Django after changing DEBUG; existing
+failed-login cache entries do not block the development policy. No cache flush
+or frontend message suppression is required.
 System environment variables take precedence over values from backend/.env.
 CorsMiddleware is before CommonMiddleware and applies only to /api/ routes.
 

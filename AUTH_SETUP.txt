@@ -7,7 +7,8 @@ Implemented with django-allauth 65.23.1 (headless browser API):
 - An email-completion screen when a provider does not supply an email address.
 - Forgot-password emails and single-use password reset links (valid for 1 hour).
 - A protected dashboard/profile API and authenticated writes to sample items.
-- HTTP-only session cookies, CSRF protection and allauth's default rate limits.
+- HTTP-only session cookies, CSRF protection and allauth's default rate limits,
+  with failed-login lockouts disabled only when Django DEBUG=True.
 
 The authenticated dashboard is now the Fireploy hosting workspace. Its project
 composer supports static sites, Node.js apps, Laravel/WordPress backends and
@@ -244,3 +245,17 @@ It still deletes the allauth browser session through authRequest with fresh CSRF
 and redirects to the active locale login page. Account settings reads the existing
 protected profile and links to the localized forgot-password flow; it does not
 change email or other account data. The language modal only changes the URL locale.
+
+Failed-login limits in development and production
+--------------------------------------------------
+backend/main/settings.py sets ACCOUNT_RATE_LIMITS={"login_failed": None} when
+DEBUG=True, so repeated incorrect development logins do not lock out a correct
+password or show the too-many-failed-attempts message. Invalid passwords still
+fail normally. With DEBUG=False, ACCOUNT_RATE_LIMITS={} preserves allauth's
+production defaults and lockout message. Other rate limits, including the general
+login limit and password reset, remain enabled in development and production.
+Use Django DEBUG to select this policy, not the frontend build mode. Restart the
+backend after changing environment values. Existing failed-login cache entries
+are ignored by the development exception; do not clear the entire application
+cache as a workaround. No local environment values or account records are changed
+by this configuration update.

@@ -118,6 +118,8 @@ AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 ACCOUNT_LOGIN_METHODS = {"email"}
+# Keep allauth defaults in production; only failed-login lockouts are disabled locally.
+ACCOUNT_RATE_LIMITS = {"login_failed": None} if DEBUG else {}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 ACCOUNT_UNIQUE_EMAIL = True

@@ -1,4 +1,7 @@
+import os
 import re
+import runpy
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -40,6 +43,46 @@ class AuthenticationTests(TestCase):
         link = re.search(r"https?://[^\s<>]+/" + route + r"\?key=[^\s<>]+", body)
         self.assertIsNotNone(link, body)
         return parse_qs(urlparse(link.group()).query)["key"][0]
+
+    def login_rate_limits(self, debug):
+        # Execute the real settings branch, rather than duplicating its policy here.
+        path = Path(__file__).resolve().parents[1] / "main" / "settings.py"
+        with patch.dict(os.environ, {"DEBUG": "True" if debug else "False"}):
+            return runpy.run_path(str(path))["ACCOUNT_RATE_LIMITS"]
+
+    def test_development_failed_logins_do_not_lock_out_correct_password(self):
+        from allauth.account import app_settings
+        user = self.make_user()
+        with override_settings(DEBUG=True, ACCOUNT_RATE_LIMITS=self.login_rate_limits(True)):
+            self.assertIsNone(app_settings.RATE_LIMITS["login_failed"])
+            # Other account protections still use allauth defaults.
+            self.assertTrue(app_settings.RATE_LIMITS["login"])
+            self.assertTrue(app_settings.RATE_LIMITS["reset_password"])
+            for _ in range(8):
+                response = self.request("auth/login", {"email": user.email, "password": "incorrect"})
+                self.assertEqual(response.status_code, 400)
+                self.assertNotIn("too_many_login_attempts", [e["code"] for e in response.json().get("errors", [])])
+            response = self.request("auth/login", {"email": user.email, "password": PASSWORD})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(response.json()["meta"]["is_authenticated"])
+
+    def test_production_lockout_remains_and_dev_ignores_existing_lockout(self):
+        from allauth.account import app_settings
+        user = self.make_user()
+        with override_settings(DEBUG=False, ACCOUNT_RATE_LIMITS=self.login_rate_limits(False)):
+            self.assertTrue(app_settings.RATE_LIMITS["login_failed"])
+            for _ in range(5):
+                response = self.request("auth/login", {"email": user.email, "password": "incorrect"})
+                self.assertEqual(response.status_code, 400)
+            response = self.request("auth/login", {"email": user.email, "password": PASSWORD})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("too_many_login_attempts", [e["code"] for e in response.json().get("errors", [])])
+            self.assertFalse(self.client.get(AUTH + "auth/session").json()["meta"]["is_authenticated"])
+        # Switching to development must work without flushing unrelated cache state.
+        with override_settings(DEBUG=True, ACCOUNT_RATE_LIMITS=self.login_rate_limits(True)):
+            response = self.request("auth/login", {"email": user.email, "password": PASSWORD})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(response.json()["meta"]["is_authenticated"])
 
     def test_registration_verification_login_and_logout(self):
         response = self.request("auth/signup", {"email": "new@example.com", "password": PASSWORD})
