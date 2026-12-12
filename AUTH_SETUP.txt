@@ -12,8 +12,10 @@ Implemented with django-allauth 65.23.1 (headless browser API):
 The authenticated dashboard is now the Fireploy hosting workspace. Its project
 composer supports static sites, Node.js apps, Laravel/WordPress backends and
 MySQL/PostgreSQL databases. Saved projects are explicitly labeled drafts and
-stored on the current device under a user-specific key. No deployment,
-provisioning, database credentials or live-resource APIs are implemented here.
+stored on the current device under a user-specific key. Staff additionally
+manage real domains, subdomains, DNS and MySQL through the shared cPanel account.
+Application deployment is not implemented. MySQL creation shows connection
+credentials once; the UI keeps them only in component memory, never storage.
 Authentication/profile data is still checked by Django before the workspace
 mounts. Browser draft records never grant backend permissions.
 
@@ -218,3 +220,27 @@ one shared account. DNS endpoints enforce staff access independently of the
 existing subdomain view configuration. See README.txt for routes, JSON payloads,
 record snapshots, bulk edits and backup export. CPanelConflict returns HTTP 409;
 reload the zone before retrying. No new environment keys or migrations are needed.
+
+Dashboard hosting access
+-------------------------
+The authenticated profile returns id, email and is_staff. Live management menus
+require is_staff=true; regular members retain their local drafts. Django enforces
+staff permissions and session/CSRF protection for domains, subdomains, DNS and
+GET/POST /api/mysql/databases/ independently of navigation. These endpoints manage
+a single shared cPanel account, not customer-owned resources. Configure cPanel
+credentials on the server and use an existing administrator account with staff
+access. Do not grant staff access merely to make ordinary customer controls work.
+MySQL create responses include one-time credentials and Cache-Control: no-store,
+private. Resource lists never include database passwords. See README.txt for
+payloads, supported dashboard operations and setup details.
+
+Dashboard forms now use shadcn/Radix dialogs and alert dialogs. This changes only
+the presentation: staff authorization, CSRF/session transport and resource
+permissions remain on the backend. Closing the MySQL credential dialog clears
+its one-time details; passwords are not added to local/session storage or URLs.
+
+Dashboard logout is now in the rounded shadcn account dropdown in top navigation.
+It still deletes the allauth browser session through authRequest with fresh CSRF
+and redirects to the active locale login page. Account settings reads the existing
+protected profile and links to the localized forgot-password flow; it does not
+change email or other account data. The language modal only changes the URL locale.

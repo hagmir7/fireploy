@@ -26,4 +26,4 @@ def auth_options(request):
 @authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def profile(request):
-    return Response({"id": request.user.pk, "email": request.user.email})
+    return Response({"id": request.user.pk, "email": request.user.email, "is_staff": request.user.is_staff})

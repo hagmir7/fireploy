@@ -1,0 +1,125 @@
+"use client";
+
+import { useState } from "react";
+import BrandLink from "@/components/brand-link";
+import { Database, Globe2, Layers3, Network, FolderPen, ShieldCheck, ChevronRight } from "lucide-react";
+import { useI18n } from "@/components/locale-provider";
+import ProjectWorkspace from '@/components/project-workspace'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardFooter } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
+import DomainsPanel from './management/domains-panel'
+import ZonesPanel from './management/zones-panel'
+import MySQLPanel from './management/mysql-panel'
+
+export default function HostingWorkspace({ user }) {
+  const { t } = useI18n()
+  const [section, setSection] = useState(user.is_staff ? 'domains' : 'drafts')
+  const [busy, setBusy] = useState(false)
+  const groups = user.is_staff
+    ? [
+        [
+          'manage.domainsGroup',
+          [
+            ['domains', Globe2],
+            ['subdomains', Layers3],
+            ['zones', Network],
+          ],
+        ],
+        ['manage.databasesGroup', [['mysql', Database]]],
+        ['manage.workspaceGroup', [['drafts', FolderPen]]],
+      ]
+    : [['manage.workspaceGroup', [['drafts', FolderPen]]]]
+
+  return (
+    <div className='mt-3 grid min-w-0 items-start gap-3 lg:block'>
+      <Card className='gap-0 py-0 shadow-xs lg:fixed lg:inset-y-0 lg:start-0 lg:z-40 lg:h-dvh lg:w-56 lg:rounded-none lg:border-0 lg:border-e lg:shadow-none'>
+        <div className="hidden h-[65px] shrink-0 items-center border-b px-4 lg:flex">
+          <BrandLink />
+        </div>
+        <CardContent className='p-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto'>
+          <nav
+            aria-label={t('manage.navigation')}
+            className='flex flex-wrap gap-x-3 gap-y-3 lg:block'
+          >
+            {groups.map(([label, items], index) => (
+              <div key={label} className={index ? 'lg:mt-4' : ''}>
+                <p className='mb-1.5 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground'>
+                  {t(label)}
+                </p>
+                <div className='flex flex-wrap gap-1 lg:block lg:space-y-1'>
+                  {items.map(([id, Icon]) => (
+                    <Button
+                      key={id}
+                      variant={section === id ? 'secondary' : 'ghost'}
+                      disabled={busy}
+                      aria-current={section === id ? 'page' : undefined}
+                      onClick={() => setSection(id)}
+                      className={`h-10 justify-start rounded-md px-2.5 text-sm font-normal sm:h-10 lg:w-full ${section === id ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
+                    >
+                      <Icon className='size-4' />
+                      {t(`manage.${id}`)}
+                      {section === id && (
+                        <ChevronRight className='ms-auto hidden size-3.5 rtl:rotate-180 lg:block' />
+                      )}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </nav>
+        </CardContent>
+        <Separator />
+        <CardFooter className='shrink-0 gap-2 px-3 py-3'>
+          <span className='flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
+            {(user.email || 'F').slice(0, 1).toUpperCase()}
+          </span>
+          <p
+            className='min-w-0 truncate text-xs text-muted-foreground'
+            dir='ltr'
+          >
+            {user.email}
+          </p>
+        </CardFooter>
+      </Card>
+      <div className='min-w-0'>
+        <div className='mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+          <span>{t('manage.consoleTitle')}</span>
+          <ChevronRight className='size-3 rtl:rotate-180' />
+          <span className='font-medium text-foreground'>
+            {t(`manage.${section}`)}
+          </span>
+          {section !== 'drafts' && (
+            <Badge
+              variant='outline'
+              className='ms-auto gap-1.5 border-teal-200 bg-teal-50 font-normal text-teal-800'
+            >
+              <ShieldCheck className='size-3' />
+              {t('manage.live')}
+            </Badge>
+          )}
+        </div>
+
+        {!user.is_staff && (
+          <p className='mb-4 rounded-lg border bg-card p-3 text-sm text-muted-foreground'>
+            {t('manage.staffOnly')}
+          </p>
+        )}
+        {section === 'drafts' ? (
+          <ProjectWorkspace user={user} />
+        ) : section === 'zones' ? (
+          <ZonesPanel onBusy={setBusy} />
+        ) : section === 'mysql' ? (
+          <MySQLPanel onBusy={setBusy} />
+        ) : (
+          <DomainsPanel
+            key={section}
+            subdomains={section === 'subdomains'}
+            onBusy={setBusy}
+          />
+        )}
+      </div>
+    </div>
+  )
+}

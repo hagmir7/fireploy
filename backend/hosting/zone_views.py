@@ -31,7 +31,7 @@ def collection(records):
 
 class ZoneAdminView(SubdomainAdminView):
     authentication_classes = [SessionAuthentication]
-    # permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminUser]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)

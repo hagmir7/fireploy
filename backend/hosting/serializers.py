@@ -56,3 +56,27 @@ class SubdomainDocrootSerializer(serializers.Serializer):
 
 class SubdomainListSerializer(serializers.Serializer):
     include_addon_system = serializers.BooleanField(required=False, default=False)
+
+
+class DomainCreateSerializer(serializers.Serializer):
+    domain = serializers.CharField(max_length=253)
+    docroot = serializers.CharField(max_length=4096, required=False)
+    subdomain = serializers.RegexField(r"^[a-zA-Z0-9_-]+$", max_length=63, required=False)
+    ftp_user = serializers.CharField(max_length=64, required=False)
+    ftp_password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
+    method = serializers.ChoiceField(choices=["api", "form"], default="api")
+
+    def validate_domain(self, value):
+        from .services.domains import DOMAIN_RE
+        value = value.strip().lower()
+        if not DOMAIN_RE.fullmatch(value):
+            raise serializers.ValidationError("Invalid domain name.")
+        return value
+
+    def validate_docroot(self, value):
+        return validate_subdomain_docroot(value)
+
+    def validate(self, attrs):
+        if bool(attrs.get("ftp_user")) != bool(attrs.get("ftp_password")):
+            raise serializers.ValidationError("Provide both FTP user and password or neither.")
+        return attrs

@@ -16,10 +16,17 @@ from .zone_views import (
     ZonePolicyView, ZoneExportView, ZoneBulkView,
 )
 
+from .mysql_views import MySQLDatabasesView
+
 router = DefaultRouter()
 router.register("items", ItemViewSet, basename="item")
 
 urlpatterns = [
+    path("mysql/databases/", MySQLDatabasesView.as_view(), name="mysql-databases"),
+    path("mysql/databases", MySQLDatabasesView.as_view()),
+    path("domains/", DomainCreateView.as_view()),
+    path("domains/<str:domain>/docroot/", DomainDocrootView.as_view()),
+    path("domains/<str:domain>/", DomainDeleteView.as_view()),
     path("subdomains/", SubdomainCreateView.as_view(), name="subdomain-create"),
     path("subdomains", SubdomainCreateView.as_view()),
     path("subdomains/<str:fqdn>/docroot/", SubdomainDocrootView.as_view(), name="subdomain-docroot"),

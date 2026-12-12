@@ -8,7 +8,8 @@ Node.js apps (React, Next.js, Vue.js), Laravel/WordPress backends, and MySQL /
 PostgreSQL databases. It includes an interactive service preview, hosting cards,
 signup calls to action, FAQs and a project workspace in all four languages.
 Workspace projects are device-local drafts grouped by the authenticated user ID.
-Actual application deployment and database provisioning are not implemented.
+Staff can manage real domains, subdomains, DNS records and MySQL databases
+through the shared cPanel account. Application deployment is not implemented.
 Contributors and agents: read AGENTS.md for project rules and the requirement
 to update those rules and the change record with every project change.
 
@@ -372,6 +373,7 @@ Linux Bash:
 Open http://127.0.0.1:3000 for the hosting landing page. The service selector
 updates the project preview, signup links open registration, and FAQs expand.
 Sign in to open the workspace and save/remove project drafts on this device.
+Staff also see grouped Domains, Subdomains, DNS Zone Editor and MySQL controls.
 The original sample API remains available through /api/health/ and /api/items/;
 use the API commands above to test it directly. Item writes require login and
 a CSRF token. The landing page itself does not depend on the sample item API.
@@ -487,3 +489,110 @@ zone before retrying because a mutation may already have completed.
 These endpoints edit the configured provider's zone. Public DNS changes depend
 on authoritative nameservers and resolver caches. Tests mock provider calls;
 live repeated-parameter handling and real DNS changes have not been verified.
+
+Dashboard resource management
+------------------------------
+Open /dashboard (or /ar/dashboard, /fr/dashboard, /es/dashboard). Staff accounts
+see Domains, Subdomains, DNS Zone Editor and Databases > MySQL. Regular accounts
+see project drafts and an explanation that shared hosting management needs staff
+access. The authenticated profile includes is_staff; every shared-resource API
+also enforces this permission server-side. No per-customer ownership is implied.
+Use Django admin to mark an appropriate existing administrator account as staff.
+
+Domains: list/create addon domains, edit document roots and confirm removal.
+Subdomains: list/create subdomains and edit document roots. DNS: choose a zone,
+search/filter records, create/edit/delete supported records and export a backup.
+DNS edits/deletes send the original record snapshot and reload after writes;
+conflicts require refresh and review. SOA is read-only and apex NS deletion is
+not offered in the UI. Advanced bulk/upsert/SPF/DMARC APIs remain available as
+documented above; the dashboard uses ordinary record editing.
+
+MySQL: list database names, storage usage and assigned users, or create a database
+with a new user and ALL PRIVILEGES. User defaults to the database name; leaving
+the password blank generates one. The provider's account prefix and name limits
+are applied by the service. Creation returns connection details once. They are
+masked in the UI and remain only in component memory until dismissed or leaving
+the section; they are never stored in browser storage. Database deletion and
+standalone MySQL user administration are not exposed by this dashboard.
+
+New staff API (session authentication and CSRF required for POST):
+  GET  /api/mysql/databases/     {"count": N, "results": [...]}
+  POST /api/mysql/databases/     {"name":"site", "user":"site_user"}
+Optional POST password is server-only input. Successful creation returns 201 with
+database, user, password, password_generated, host and port, and a no-store/private
+cache policy. Listing excludes passwords. Failed provisioning rolls back newly
+created database/user objects where possible. Existing objects are not replaced.
+No new environment keys or database migrations are required. Configure cPanel
+credentials as documented above. Domain APIs now also accept trailing slashes,
+matching the frontend proxy. All mutations obtain fresh CSRF tokens.
+
+Validation uses mocked account/provider responses and verifies all four languages
+on desktop/mobile, including Arabic RTL. No real provider resources were created.
+
+Dashboard layout uses a wider content area, 15px descriptions, readable resource
+names and larger panel headings, and compact action buttons (32px on desktop, at least
+40px on mobile). Inputs retain 16px mobile text; Arabic remains RTL.
+
+Dashboard component system
+----------------------------
+The dashboard uses official shadcn/ui components (New York style, JavaScript,
+Radix primitives) with local source at frontend/components/ui/. Configuration is
+frontend/components.json. Dependencies and exact versions are synchronized in
+frontend/package.json and package-lock.json; run npm ci for an existing checkout.
+The generated components use cn, class-variance-authority, radix-ui, lucide-react
+and tw-animate-css. No CLI installation is required to run or deploy the project.
+
+Domains, subdomains, DNS and MySQL are presented as searchable resource tables.
+Use the add/create toolbar button to open a form dialog, and row actions to edit
+or delete. Delete operations use a confirmation AlertDialog. DNS export remains
+available in the zone toolbar. MySQL connection details open in a temporary,
+masked dialog; closing it clears the password from component memory. Busy
+mutations disable navigation and prevent dialog dismissal. These are the same
+staff-only API workflows described above, with loading/empty/error feedback.
+
+The reusable components were generated with the official shadcn CLI. Maintain
+source components directly; review changes before running CLI add/overwrite.
+Semantic theme tokens are in frontend/app/globals.css. Local adaptations retain
+32px desktop/40px mobile action buttons, 16px mobile inputs, translated overlay
+labels and logical spacing/direction for Arabic RTL. Keep the existing font
+stacks and self-hosted fonts when extending the component library.
+
+The dashboard page header contains only its localized title; account actions
+are grouped in the rounded top-navigation menu.
+Account identity is in the sidebar, and the Fireploy logo links to the homepage.
+
+At desktop widths (1024px and above), the dashboard sidebar is fixed at the
+logical start edge, 224px wide and full viewport height. Its navigation scrolls
+independently and account details stay at the bottom. Top navigation and content
+are offset by the same width, including Arabic RTL. Mobile navigation remains in
+normal flow. Outer, panel and table padding is compact.
+
+Resource panel headers use 12px vertical padding and 32px icons. Titles are
+16px on mobile and 18px on desktop; descriptions use 14px text with a 20px line
+height. The matching shadcn CardHeader border variant overrides its default
+24px bottom padding. Action buttons retain their compact responsive sizing.
+
+Dashboard branding uses one Fireploy home logo: in the sidebar on desktop, or
+in top navigation on mobile. The shared component is brand-link.jsx. The
+separate Hosting console brand header has been removed.
+
+DNS form layout supports long TXT/DKIM values with a wider desktop dialog,
+responsive name/type fields, a fixed-sizing wrapping monospace textarea and a
+separate TTL block. Dialog/form/fieldset widths are constrained to avoid sideways
+scrolling on mobile. Table previews are visually clamped to two lines; editing
+and saving use the complete value and original record snapshot. Visual wrapping
+does not insert line breaks into the saved TXT value.
+
+Dashboard account menu
+-----------------------
+The rounded avatar button in the top navigation opens a shadcn DropdownMenu.
+Account settings displays the authenticated email read-only, offers the existing
+localized password-reset page and opens language preferences. Language uses a
+translated modal with explicit Apply/Cancel for English, Arabic, French and
+Spanish. Applying replaces the locale prefix while preserving the current route,
+query and fragment; it does not store a separate browser preference.
+Sign out uses the existing allauth browser session API with a fresh CSRF token;
+errors remain visible in the menu so the user can retry. Keyboard focus returns
+to the rounded trigger after closing a dialog. The separate dashboard language
+selector and Sign out button are removed; public pages keep their existing
+language selector. Account email editing is not exposed by the current profile API.

@@ -45,6 +45,7 @@ class SubdomainService:
         (e.g. intercocinacom.nepi6015.odns.fr) are hidden.
         """
         data = self.client.api2("SubDomain", "listsubdomains", timeout=(15, 60))
+        self._check(data)
         rows = (data.get("cpanelresult") or {}).get("data") or []
 
         hidden = set() if include_addon_system else DomainService(self.client).system_subdomains()
@@ -87,6 +88,8 @@ class SubdomainService:
             raise CPanelValidationError(f"Invalid root domain: {rootdomain!r}")
 
         fqdn = f"{label}.{rootdomain}"
+        if len(fqdn) > 253:
+            raise CPanelValidationError("Subdomain name exceeds 253 characters.")
         docroot = normalize_docroot(docroot or f"public_html/{fqdn}")
 
         existing = {s.fqdn for s in self.list_subdomains(include_addon_system=True)}

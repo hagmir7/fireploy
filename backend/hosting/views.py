@@ -30,7 +30,7 @@ from hosting.services import CPanelClient, DomainService, SubdomainService
 
 from .models import Item
 from .serializers import (
-    ItemSerializer, SubdomainCreateSerializer, SubdomainDocrootSerializer,
+    DomainCreateSerializer, ItemSerializer, SubdomainCreateSerializer, SubdomainDocrootSerializer,
     SubdomainListSerializer,
 )
 
@@ -61,7 +61,20 @@ def _client():
     return CPanelClient(settings.CPANEL_USERNAME, settings.CPANEL_PASSWORD)
 
 
-class DomainCreateView(APIView):
+class SubdomainAdminView(APIView):
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def configured(self):
+        if not settings.CPANEL_USERNAME or not settings.CPANEL_PASSWORD:
+            return Response(
+                {"detail": "cPanel credentials are not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return None
+
+
+class DomainCreateView(SubdomainAdminView):
     """
     GET  /domains   -> list addon domains
     POST /domains   -> add an addon domain
@@ -74,9 +87,13 @@ class DomainCreateView(APIView):
     }
     """
 
-    # permission_classes = [IsAdminUser]
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAdminUser]
 
     def get(self, request):
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
         try:
             with _client() as client:
                 domains = DomainService(client).list_domains()
@@ -87,13 +104,13 @@ class DomainCreateView(APIView):
         return Response({"count": len(results), "results": results})
 
     def post(self, request):
-        data = request.data
-        domain = (data.get("domain") or "").strip().lower()
-        if not domain:
-            return Response(
-                {"detail": "domain is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
+        serializer = DomainCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        domain = data["domain"]
 
         try:
             with _client() as client:
@@ -120,19 +137,20 @@ class DomainCreateView(APIView):
         )
 
 
-class DomainDocrootView(APIView):
+class DomainDocrootView(SubdomainAdminView):
     """PATCH /domains/<domain>/docroot   {"docroot": "public_html/site-v2"}"""
 
-    # permission_classes = [IsAdminUser]
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAdminUser]
 
     def patch(self, request, domain):
         domain = domain.strip().lower()
-        docroot = (request.data.get("docroot") or "").strip()
-        if not docroot:
-            return Response(
-                {"detail": "docroot is required.", "domain": domain},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        serializer = SubdomainDocrootSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        docroot = serializer.validated_data["docroot"]
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
 
         try:
             with _client() as client:
@@ -143,12 +161,16 @@ class DomainDocrootView(APIView):
         return Response({"detail": "Document root updated.", **asdict(updated)})
 
 
-class DomainDeleteView(APIView):
+class DomainDeleteView(SubdomainAdminView):
     """DELETE /domains/<domain>"""
 
-    # permission_classes = [IsAdminUser]
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAdminUser]
 
     def delete(self, request, domain):
+        unavailable = self.configured()
+        if unavailable is not None:
+            return unavailable
         domain = domain.strip().lower()
         if not DOMAIN_RE.match(domain):
             return Response(
@@ -190,19 +212,6 @@ class ItemViewSet(ModelViewSet):
     serializer_class = ItemSerializer
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsAuthenticatedOrReadOnly]
-
-
-class SubdomainAdminView(APIView):
-    authentication_classes = [SessionAuthentication]
-    # permission_classes = [IsAdminUser]
-
-    def configured(self):
-        if not settings.CPANEL_USERNAME or not settings.CPANEL_PASSWORD:
-            return Response(
-                {"detail": "cPanel credentials are not configured."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        return None
 
 
 class SubdomainCreateView(SubdomainAdminView):

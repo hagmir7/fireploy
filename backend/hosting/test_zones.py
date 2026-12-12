@@ -181,3 +181,10 @@ class ZoneServiceSafeguardTests(TestCase):
         with patch.object(self.dns, "_parse", side_effect=[([self.soa, self.ns], "123"), ([self.soa], "124")]):
             self.dns.delete_record(self.ns, force=True)
         self.client.uapi.assert_called_once()
+
+    def test_provider_soa_serial_advances_after_verified_edit(self):
+        soa_after = DnsRecord(**{**asdict(self.soa), "data": ("ns", "admin", "124")})
+        changed = DnsRecord(**{**asdict(self.a), "ttl": 600})
+        with patch.object(self.dns, "_parse", side_effect=[([self.soa, self.a], "123"), ([soa_after, changed], "124")]):
+            result = self.dns.update_record(self.a, ttl=600)
+        self.assertEqual(result.ttl, 600)

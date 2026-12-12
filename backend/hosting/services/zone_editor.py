@@ -7,6 +7,7 @@ import ipaddress
 import json
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from ..exceptions import (
@@ -413,20 +414,20 @@ class ZoneEditorService:
 
         # -- verify
         after, _ = self._parse(zone)
-        after_keys = {r.key() for r in after}
-        missing = [k for k in add_keys + edit_keys if k not in after_keys]
-        expected = len(before) + len(add_payload) - len(remove_lines)
-        if missing or len(after) != expected:
-            unexpected = [
-                r.key()
-                for r in after
-                if r.key() not in existing_keys | set(add_keys + edit_keys)
-            ]
+        changed_lines = {e.record.line_index for e in edit} | {r.line_index for r in remove}
+        # cPanel advances the SOA serial itself. Compare user-managed records,
+        # including TTL, and preserve the number of SOA records.
+        expected_records = Counter(
+            (r.name, r.type, r.ttl, r.data)
+            for r in before if r.line_index not in changed_lines and r.type != "SOA"
+        )
+        for payload in add_payload + edit_payload:
+            value = json.loads(payload)
+            expected_records[(value["dname"], value["record_type"], value["ttl"], tuple(value["data"]))] += 1
+        actual_records = Counter((r.name, r.type, r.ttl, r.data) for r in after if r.type != "SOA")
+        if actual_records != expected_records or sum(r.type == "SOA" for r in before) != sum(r.type == "SOA" for r in after):
             raise CPanelError(
-                f"Zone {zone} does not match the requested change. "
-                f"Missing after write: {missing}. New/unexpected: {unexpected}. "
-                f"Records before={len(before)}, expected={expected}, found={len(after)}. "
-                f"cPanel replied: {response!r}"
+                f"Zone {zone} does not match the requested change; reload before retrying."
             )
         return after
 
@@ -473,7 +474,7 @@ class ZoneEditorService:
     @staticmethod
     def _current(by_line: dict[int, DnsRecord], record: DnsRecord) -> DnsRecord:
         cur = by_line.get(record.line_index)
-        if cur is None or cur.key() != record.key():
+        if cur is None or cur.zone != record.zone or cur.key() != record.key() or cur.ttl != record.ttl:
             raise CPanelConflict(
                 f"Record {record.type} {record.name} is no longer where it was; reload the zone."
             )
