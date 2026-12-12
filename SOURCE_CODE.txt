@@ -86,6 +86,7 @@ Current pinned versions:
 | Dashboard components | shadcn/ui New York, JavaScript source in `frontend/components/ui/` |
 | Radix UI / Lucide React | 1.8.4 / 1.91.0 |
 | Component utilities | `cn` 0.5.2, class-variance-authority 0.7.1, tw-animate-css 1.4.0 |
+| cPanel HTTP/HTML dependencies | requests 2.34.2, beautifulsoup4 4.15.0 |
 
 - Check `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json` for the installed dependency declarations.
 - Keep Django and Node on supported LTS lines and Next.js on a stable release. Before a requested upgrade, verify versions from official release sources and check compatibility. Do not upgrade unrelated dependencies during another task.
@@ -110,6 +111,7 @@ python3 dev.py
 - Frontend: `http://127.0.0.1:3000`.
 - API: `http://127.0.0.1:8000/api/`.
 - Ctrl+C stops both servers and their child processes. If either server exits, the launcher stops the other.
+- The launcher checks ports 3000 and 8000 before starting and exits with a clear message if either is occupied; it does not replace an existing process.
 - The launcher uses `backend/venv` automatically. On Windows it prefers `.tools/node-v26.14.0-win-x64/node.exe` when present, otherwise Node from `PATH`.
 - Use the same frontend hostname throughout an authentication session. Do not stop or replace a user's existing server merely to run a check.
 
@@ -166,6 +168,48 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - `GET/POST /api/mysql/databases/` (plus slashless alias) list MySQL databases or create a database, user and privileges through `MySQLService`. Creation returns connection details once with `Cache-Control: no-store, private`. Keep rollback behavior for partially created resources. Passwords are never included in list responses.
 - `/api/auth/profile` returns `id`, `email`, and `is_staff`. The frontend uses `is_staff` for navigation; backend permissions enforce access independently.
 - cPanel credentials are server-only `CPANEL_BASE_URL`, `CPANEL_USERNAME`, `CPANEL_PASSWORD`; absent credentials return 503. Hosting error mapping is 400 validation, 404 missing, 409 duplicate, 502 upstream failure, 504 timeout. Mocked cPanel tests do not verify live provisioning.
+
+## Implemented hosting features and file map
+
+This section describes the accumulated implementation, independently of the rolling recent-change log. Source files remain authoritative.
+
+| Area | Source files | Current behavior |
+| --- | --- | --- |
+| Django package rename | `backend/main/`, `backend/hosting/apps.py`, `backend/manage.py` | Project package `api` became `main`; app package `main` became `hosting`. Keep internal app label `main`, migration history, legacy tables/content types/permissions and existing data. Settings, URLconf and WSGI/ASGI imports use the renamed packages. No database recreation is needed. |
+| Shared hosting APIs | `backend/hosting/views.py`, `serializers.py`, `urls.py` | Staff/session/CSRF-protected domain and subdomain operations, input validation, credential checks and provider error mapping. Health/sample item endpoints retain their separate access rules. |
+| DNS administration | `backend/hosting/zone_views.py`, `zone_serializers.py`, `services/zone_editor.py` | Record CRUD, filters, upsert, SPF/DMARC, text export and atomic bulk editing with snapshot/serial checks and post-write verification. |
+| MySQL provisioning | `backend/hosting/mysql_views.py`, `services/mysql.py` | List databases or create a database/user with ALL PRIVILEGES. Apply provider prefixes/name limits, generate an omitted password, reject existing objects and roll back newly created objects on failure. |
+| Provider integration | `backend/hosting/services/client.py`, `domains.py`, `subdomains.py`, `exceptions.py` | Reuse the cPanel session/client and service layer; credentials remain in the server environment. Preserve settings and user-authored service code when refactoring. |
+| Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile; show real hosting administration to staff and device-local drafts to regular users. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
+| Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
+| Account and branding | `frontend/components/account-menu.jsx`, `brand-link.jsx`, `navigation.jsx` | One rounded avatar dropdown for read-only account settings/security link, language modal and CSRF-protected logout. Keep public-page language controls and localized home links. |
+| UI system | `frontend/components.json`, `frontend/components/ui/`, `frontend/app/globals.css` | Official shadcn New York JavaScript components, Radix behavior, Lucide icons, semantic theme tokens and animation utilities. Maintain compact controls, exact existing font stacks and translated/RTL overlays. |
+| Request and locale helpers | `frontend/lib/hosting-api.js`, `auth.js`, `i18n/routing.mjs`, `frontend/messages/*.json` | Same-origin session requests, fresh CSRF for mutations, translated errors, exactly four languages, and language changes preserving route/query/fragment. |
+| Project drafts | `frontend/components/project-workspace.jsx`, `frontend/lib/hosting.mjs` | Preserve per-user device-local draft validation/save/remove behavior; drafts never create provider resources or contain credentials. |
+
+Hosting API reference (all routes below require staff sessions; mutations require CSRF). Canonical paths end in `/`; slashless aliases remain supported:
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET, POST | `/api/domains/` | List/add addon domains; create returns 201 when listed or 202 while pending. Refresh before retrying a pending request. |
+| PATCH | `/api/domains/<domain>/docroot/` | Change document root. |
+| DELETE | `/api/domains/<domain>/` | Remove addon domain configuration. |
+| GET, POST | `/api/subdomains/` | List/create subdomains; system addon subdomains are hidden unless `include_addon_system=true`. |
+| PATCH | `/api/subdomains/<fqdn>/docroot/` | Change a subdomain document root. |
+| GET | `/api/zones/` | List hosted zone names. |
+| GET, POST | `/api/zones/<zone>/records/` | Filter/list or add records. |
+| PATCH, DELETE | `/api/zones/<zone>/records/<line_index>/` | Edit/remove using the complete original record snapshot. |
+| PUT | `/api/zones/<zone>/upsert/` | Create/replace a single unambiguous name/type record. |
+| PUT | `/api/zones/<zone>/spf/`, `/api/zones/<zone>/dmarc/` | Set the corresponding TXT policy while preserving unrelated TXT records. |
+| GET | `/api/zones/<zone>/export/` | Download a plain-text zone backup. |
+| POST | `/api/zones/<zone>/bulk/` | Atomic add/edit/remove; each array allows at most 500 entries and a record cannot be edited/removed twice in one request. |
+| GET, POST | `/api/mysql/databases/` | List databases without passwords, or create a database/user and return one-time connection details. |
+
+- DNS writable types are A, AAAA, CNAME, MX, TXT, SRV, CAA and NS. TTL accepts 1..2147483647 seconds; the service/API defaults to 14400 and the dashboard new-record form starts at 300. Existing-record TTLs are preserved unless edited.
+- Keep duplicate/CNAME checks, immutable SOA protection, stale-record/TTL detection and serial-pinned bulk writes. Removing apex NS requires explicit API `force=true`; the dashboard does not offer that deletion. Re-read after writes; line indexes are not stable identifiers.
+- Dashboard DNS forms use a wider desktop dialog, shrinkable form/fieldset/grid sizing, a wrapping fixed-size monospace TXT editor and a separate TTL section. Long TXT/DKIM previews are visually clamped in tables, but submissions preserve the complete value and original snapshot.
+- MySQL connection details remain in component memory, masked by default, until the credential dialog closes or the screen unmounts. Creation responses are private/no-store. Database deletion, standalone user administration, per-customer resource ownership and application deployment are not implemented in the dashboard.
+- Advanced DNS bulk/upsert/SPF/DMARC operations are API features; dashboard forms expose ordinary record CRUD/filter/export. Account settings does not implement profile/email mutations; its password action uses the existing localized reset flow.
 
 ## Authentication and security
 
@@ -297,7 +341,7 @@ npm --prefix frontend run build
 ```
 
 - Use the configured Node LTS for frontend checks; prepend the workspace-local Node directory to `PATH` on Windows if using that installation.
-- Existing backend coverage is in `backend/hosting/tests.py` and `backend/hosting/test_auth.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
+- Backend coverage is in `backend/hosting/tests.py`, `test_auth.py`, `test_subdomains.py`, `test_zones.py`, and `test_management.py`. Temporary Playwright helpers under `.tools/` are local artifacts, not guaranteed checkout dependencies.
 - `frontend/tests/i18n.test.mjs` uses Node's built-in test runner to check locale URL behavior and completeness of translation dictionaries; it needs no additional test dependency.
 - `frontend/tests/hosting.test.mjs` checks supported hosting categories and validation of persisted project drafts. Browser checks of workspace controls can mock account APIs; report that distinction and never claim such checks provisioned resources or verified live authentication.
 - Never claim a test passed without running it. Distinguish tested browser flows, mocked OAuth responses, and unverified external credentials/delivery.
@@ -308,6 +352,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-12 | `AGENTS.md`, generated source snapshot | Audited and consolidated accumulated changes into a maintained implementation/file map and complete hosting API reference; recorded dependency versions, launcher port checks, feature boundaries and all backend test modules alongside existing dashboard/account/DNS layout rules. | Documentation-only review against current source, route declarations, dependency manifests and referenced paths; verified source-snapshot consistency and whitespace. No application tests rerun for this prose-only update. |
 | 2026-12-12 | Dashboard account dropdown/avatar, settings/language dialogs, navigation/logout, four-language copy, guides, snapshot | Replaced separate dashboard language/Sign out controls with one rounded shadcn account menu; added read-only account details/security link and an Apply/Cancel language modal with URL preservation. | ESLint, 5 frontend tests and production build passed. Mocked browser checks passed in four languages at 390/1440px for keyboard settings/focus return, localized reset links, language apply/cancel and query/hash preservation, RTL, CSRF logout failure/retry, and retained public language controls. English desktop menu/Arabic mobile modal visually reviewed. |
 | 2026-12-12 | DNS edit/create form, shared dialog width constraints, long-value previews, four-language hints, guides, snapshot | Redesigned DNS forms with a wider desktop dialog, responsive fields, wrapping fixed-sizing TXT/DKIM textarea, compact TTL block and clear actions; constrained form/fieldset widths and clamped table previews without truncating actual record data. | ESLint, 5 frontend tests and production build passed. Mocked browser tests covered 4KB+ DKIM values in four languages at 320/390/560/1440px, no horizontal overflow, reachable actions at short viewport heights, unchanged TXT payload/snapshot on save, and full hosting workflow regression; English desktop/Arabic mobile screenshots reviewed. |
 | 2026-12-12 | Shared brand link, sidebar/top navigation, guide, snapshot | Removed the duplicate Hosting console brand block; one Fireploy logo appears in the desktop sidebar or mobile top bar, with localized home links. | ESLint and production build passed; mocked browser checks verified one visible logo on dashboard/public home in four languages at 390/1440px, correct logo placement/localized URLs, no duplicate console brand and no overflow. English desktop screenshot reviewed. |
@@ -317,7 +362,6 @@ npm --prefix frontend run build
 | 2026-12-12 | shadcn setup/dependencies, dashboard shell/tables/dialogs, UI primitives, theme, four-language copy, guides, snapshot | Installed official shadcn/ui JavaScript primitives and replaced resource card lists/open forms with searchable tables, compact toolbars and create/edit dialogs; added Radix confirmation/focus handling, Lucide icons and semantic theme tokens while preserving staff/resource workflows and local drafts. | ESLint, 5 frontend tests, production build and dependency-tree validation passed. Mocked browser checks passed in four languages at 390/1440px for tables/forms, RTL portals, focus containment, confirmation/Escape, compact sizing, resource writes, DNS snapshots/conflicts/export, transient credentials and draft persistence; landing/draft regression checks passed. English desktop/Arabic mobile screenshots reviewed. No live provider changes. |
 | 2026-12-12 | Dashboard shell, management panels/forms, draft action, styling rules, guide, source snapshot | Refined dashboard hierarchy and panel surfaces, expanded content width and typography, and reduced action buttons to compact widths/32px desktop heights while retaining 40px mobile targets. | ESLint, 5 frontend tests and production build passed; mocked browser checks across four languages at 390/1440px covered resource workflows, no overflow, 15px resource names and compact button dimensions; English desktop/Arabic mobile visually reviewed. |
 | 2026-12-12 | Dashboard management, four-language copy, hosting APIs/access, DNS checks, tests, guides, snapshot | Added grouped domain/subdomain/DNS/MySQL management while preserving local drafts; added staff profile capability and MySQL list/create API with memory-only credentials; enforced shared-account permissions and restored subdomain/DNS safeguards. | Django check and all 55 backend tests passed; 5 frontend tests, ESLint and production build passed. Mocked browser checks covered four locales at 390/1440px, domain/subdomain writes, pending state, DNS CRUD/conflicts/export, confirmation/Escape, MySQL creation/credential clearing, retry and staff gating; English desktop/Arabic mobile visually reviewed. Actual anonymous Next proxy requests returned 403 for all four resource groups; no live provisioning performed. |
-| 2026-12-10 | DNS API, serializers, routes, service verification, tests, guides, source snapshot | Added staff-only zone/record CRUD, upsert, SPF/DMARC, export and atomic bulk endpoints; retained client snapshots and strengthened stale/TTL verification; mapped DNS conflicts to 409. | Django check and 36 DNS/auth/sample tests passed (15 DNS tests). Full initial 43-test run had three existing subdomain failures from current user edits; left those files/permissions intact. Mocked cPanel only; source snapshot and whitespace checks verified. |
 ````
 
 FILE: AUTH_SETUP.txt
