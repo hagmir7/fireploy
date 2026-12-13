@@ -44,9 +44,10 @@ test("polling backs off to ten seconds and stops on terminal statuses", () => {
 
 test("log output is plain text and source URLs reject credentials", () => {
   assert.equal(plainLogs("\x1b[31merror\x1b[0m\n\x1b]8;;https://example.test\x07link\x1b]8;;\x07"), "error\nlink");
-  assert.equal(validGitUrl("https://example.test/user/repo"), true);
-  assert.equal(validGitUrl("https://token@example.test/user/repo"), false);
-  assert.equal(validGitUrl("https://example.test/user repo"), false);
+  assert.equal(validGitUrl("https://github.com/user/repo"), true);
+  assert.equal(validGitUrl("https://token@github.com/user/repo"), false);
+  assert.equal(validGitUrl("https://github.com/user repo"), false);
+  assert.equal(validGitUrl("https://example.test/user/repo"), false);
   assert.equal(validRedirect("https://example.test/path"), true);
   assert.equal(validRedirect("https://example.test/%2F"), false);
 });

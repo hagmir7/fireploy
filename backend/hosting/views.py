@@ -45,6 +45,7 @@ from .serializers import (
     TemplateSerializer,
 )
 from .services import CPanelClient, DomainService, SubdomainService
+from .services.git_source import sync_git_source
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -356,6 +357,15 @@ class ProjectViewSet(ModelViewSet):
                 project.source_archive.delete(save=False)
             project.delete()
             raise WorkspaceUnavailable()
+        if project.source_type == Project.Source.GIT:
+            project._git_sync_result = sync_git_source(project)
+
+    @action(detail=True, methods=["post"], url_path="sync-source")
+    def sync_source(self, request, pk=None):
+        project = self.get_object()
+        if project.source_type != Project.Source.GIT:
+            raise ValidationError("Only Git projects can sync source code.")
+        return Response(sync_git_source(project))
 
 
 class DeploymentViewSet(ModelViewSet):

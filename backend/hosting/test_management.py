@@ -125,25 +125,36 @@ class HostingManagementTests(TestCase):
         self.assertIn("category", response.json())
 
         self.client.force_login(self.member)
-        with TemporaryDirectory() as root, self.settings(LOCAL_WORKSPACE_ROOT=root):
+        state = {"revision": "a" * 40, "error": ""}
+        with (
+            TemporaryDirectory() as root,
+            self.settings(LOCAL_WORKSPACE_ROOT=root),
+            patch("hosting.views.sync_git_source", return_value=state) as sync,
+        ):
             response = self.client.post("/api/projects/", {
                 "name": "Sample",
                 "technology": technology.pk,
                 "template": template_id,
                 "source_type": "git",
-                "git_url": "https://example.test/project",
+                "git_url": "https://github.com/example/project",
             }, format="json")
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["owner"], self.member.pk)
+            self.assertEqual(project["git_sync"], state)
+            sync.assert_called_once()
             self.assertTrue((Path(root) / str(self.member.pk) / project["slug"]).is_dir())
             path = f"/api/projects/{project['id']}/"
             renamed = self.client.patch(path, {"name": "New name"}, format="json")
             self.assertEqual(renamed.status_code, 200, renamed.content)
             self.assertEqual(renamed.json()["slug"], project["slug"])
+            self.assertEqual(self.client.post(f"{path}sync-source/").json(), state)
+            self.assertEqual(sync.call_count, 2)
 
-        self.client.force_login(get_user_model().objects.create_user(username="outsider"))
-        self.assertEqual(self.client.get(path).status_code, 404)
+            self.client.force_login(get_user_model().objects.create_user(username="outsider"))
+            self.assertEqual(self.client.get(path).status_code, 404)
+            self.assertEqual(self.client.post(f"{path}sync-source/").status_code, 404)
+            self.assertEqual(sync.call_count, 2)
 
 
 class MySQLRollbackTests(TestCase):

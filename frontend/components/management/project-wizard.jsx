@@ -129,7 +129,7 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
               {t("catalog.requiredFiles")} <bdi>{template.deploy_config.required_files.join(", ")}</bdi>
             </p>}
           </div> : <div className="grid min-w-0 gap-4 sm:grid-cols-[2fr_1fr]">
-            <Input label={t("workspace.repository")} error={fields.git_url} value={url}
+            <Input label={t("workspace.repository")} hint={t("workspace.gitPublicHint")} error={fields.git_url} value={url}
               onChange={event => setUrl(event.target.value)} required dir="ltr" />
             <Input label={t("workspace.branch")} error={fields.git_branch} value={branch}
               onChange={event => setBranch(event.target.value)} required maxLength={100} dir="ltr" />

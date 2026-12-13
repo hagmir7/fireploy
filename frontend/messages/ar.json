@@ -301,7 +301,7 @@
   "contract.back": "رجوع",
   "contract.dropZip": "أفلِت ملف ZIP هنا أو اختر ملفًا.",
   "contract.zipError": "اختر ملف ZIP لا يتجاوز 100 ميغابايت.",
-  "contract.gitError": "أدخل رابط HTTPS بلا مسافات أو بيانات اعتماد.",
+  "contract.gitError": "استخدم رابط HTTPS لمستودع عام على GitHub.",
   "contract.branchError": "استخدم اسم فرع Git صالحًا لا يتجاوز 100 حرف.",
   "contract.required": "أدخل قيمة.",
   "contract.uploadProgress": "تقدّم الرفع",
@@ -388,5 +388,18 @@
   "contract.dnsError.ttl": "أدخل عددًا صحيحًا من 300 إلى 86400.",
   "contract.dnsError.priority": "أدخل عددًا صحيحًا من 0 إلى 65535.",
   "contract.demo": "مساحة عمل تجريبية. تبقى التغييرات في هذه الجلسة.",
-  "contract.demoFailed": "تعذّر بدء العرض التجريبي. أعد تحميل الصفحة للمحاولة مجددًا."
+  "contract.demoFailed": "تعذّر بدء العرض التجريبي. أعد تحميل الصفحة للمحاولة مجددًا.",
+  "workspace.gitPublicHint": "استخدم رابط HTTPS لمستودع عام على GitHub.",
+  "workspace.gitClone": "استنساخ المستودع",
+  "workspace.gitPull": "جلب التغييرات",
+  "workspace.gitCommit": "معرّف الالتزام",
+  "workspace.gitCurrent": "المصدر محدّث بالفعل.",
+  "workspace.gitUpdated": "تمت مزامنة المستودع.",
+  "workspace.gitSyncHint": "تحدّث المزامنة مصدر المشروع. النشر خطوة منفصلة.",
+  "workspace.gitSyncError.failed": "تعذّرت المزامنة. تأكّد من أن المستودع عام وأن الفرع موجود.",
+  "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
+  "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
+  "workspace.gitSyncError.unavailable": "مخزن مصادر Git غير متاح. اتصل بمسؤول المنصة.",
+  "workspace.gitSyncError.unsupported": "استخدم مستودع GitHub عامًا وفرعًا صالحًا.",
+  "workspace.gitSyncError.busy": "المزامنة جارية بالفعل. انتظر ثم حاول مرة أخرى."
 }

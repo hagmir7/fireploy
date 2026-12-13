@@ -301,7 +301,7 @@
   "contract.back": "Back",
   "contract.dropZip": "Drop a ZIP file here or choose a file.",
   "contract.zipError": "Choose a ZIP file of at most 100 MB.",
-  "contract.gitError": "Enter an HTTPS URL without spaces or credentials.",
+  "contract.gitError": "Use the HTTPS URL of a public GitHub repository.",
   "contract.branchError": "Use a valid Git branch name of up to 100 characters.",
   "contract.required": "Enter a value.",
   "contract.uploadProgress": "Upload progress",
@@ -388,5 +388,18 @@
   "contract.dnsError.ttl": "Enter a whole number from 300 to 86400.",
   "contract.dnsError.priority": "Enter a whole number from 0 to 65535.",
   "contract.demo": "Demo workspace. Changes stay in this session.",
-  "contract.demoFailed": "The demo could not start. Reload the page to retry."
+  "contract.demoFailed": "The demo could not start. Reload the page to retry.",
+  "workspace.gitPublicHint": "Use the HTTPS URL of a public GitHub repository.",
+  "workspace.gitClone": "Clone repository",
+  "workspace.gitPull": "Pull changes",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Already up to date.",
+  "workspace.gitUpdated": "Repository synced.",
+  "workspace.gitSyncHint": "Sync updates the project source. Publishing is a separate step.",
+  "workspace.gitSyncError.failed": "Could not sync. Check that the repository is public and the branch exists.",
+  "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
+  "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",
+  "workspace.gitSyncError.unavailable": "Git source storage is unavailable. Contact the platform administrator.",
+  "workspace.gitSyncError.unsupported": "Use a public GitHub repository and a valid branch.",
+  "workspace.gitSyncError.busy": "A sync is already running. Wait and try again."
 }

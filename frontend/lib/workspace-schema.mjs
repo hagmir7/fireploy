@@ -6,12 +6,13 @@ const catalog = name.extend({ description: z.string(), icon: z.string().optional
 const template = catalog.extend({
   category: id, category_name: z.string(), technology: id, technology_name: z.string(),
 });
+const gitSync = z.object({ revision: z.string(), error: z.string() });
 const project = name.extend({
   slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
-  created_at: z.string(), updated_at: z.string(),
+  created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
 });
 const deployment = z.object({
   id, project: id, status: z.enum(["pending", "running", "success", "failed"]),
@@ -46,6 +47,7 @@ export function validateWorkspaceResponse(path, method, status, body) {
   const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project, deployments: deployment };
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
+  if (resource === "projects" && action === "sync-source") schema = gitSync;
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :
       action === "config" ? domainSettings : domain;

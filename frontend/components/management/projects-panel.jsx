@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Folder, LayoutGrid, List, Plus } from "lucide-react";
+import { Folder, GitPullRequest, LayoutGrid, List, Plus } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -20,6 +20,17 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
   const operation = useOperation(onBusy);
   const domains = useCollection(ownedDomainsEnabled && tab === "overview" ? routes.domains : null);
   const owner = project.owner ?? (user.is_staff ? null : user.id);
+  const git = project.git_sync;
+
+  function syncSource() {
+    operation.run(async notice => {
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}sync-source/`, { method: "POST" });
+      update({ ...project, git_sync: body });
+      if (!body.error) {
+        notice(t(body.revision === git?.revision ? "workspace.gitCurrent" : "workspace.gitUpdated"));
+      }
+    });
+  }
 
   function rename(event) {
     event.preventDefault();
@@ -34,7 +45,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
   return <>
     <WorkspaceTabs values={["overview", "deployments", ...(ownedDomainsEnabled ? ["domains"] : []), "settings"]}
       value={tab} setValue={setTab} disabled={operation.busy} />
-    {tab === "overview" && <dl className="grid gap-4 text-sm sm:grid-cols-2">
+    {tab === "overview" && <><dl className="grid gap-4 text-sm sm:grid-cols-2">
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.status")}</dt><dd><StatusBadge scope="project" status={project.status} /></dd></div>
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.template")}</dt><dd dir="auto">{project.template_name || project.technology_name}</dd></div>
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.source")}</dt><dd className="break-all">
@@ -48,7 +59,21 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
         <ul>{domains.rows.filter(row => String(row.project) === String(project.id)).map(row => <li key={row.id}><bdi>{row.name}</bdi></li>)}</ul>
         {!ownedDomainsEnabled && (project.domain || "—")}
       </dd></div>
-    </dl>}
+    </dl>
+    {project.source_type === "git" && <section className="mt-5 space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={operation.busy} onClick={syncSource}>
+          <GitPullRequest aria-hidden="true" />
+          {t(git?.revision ? "workspace.gitPull" : "workspace.gitClone")}
+        </Button>
+        {git?.revision && <span className="text-sm text-muted-foreground">
+          {t("workspace.gitCommit")} <code dir="ltr" title={git.revision}>{git.revision.slice(0, 8)}</code>
+        </span>}
+      </div>
+      <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
+      {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
+      <Feedback operation={operation} />
+    </section>}</>}
     {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy={initialTab === "deployments"} onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
@@ -143,7 +168,7 @@ export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
       </ListState>
     </>}
     {wizard ? <ProjectWizard operation={operation} onClose={() => setWizard(false)} onCreated={project => {
-      setWizard(false); setFromWizard(true); setSelected(project);
+      setWizard(false); setFromWizard(project.source_type !== "git"); setSelected(project);
     }} /> : <Feedback operation={operation} />}
     {removing && <Confirm target={selected.name} descriptionKey="contract.filesRemain" busy={operation.busy}
       onCancel={() => setRemoving(false)} onConfirm={remove} />}

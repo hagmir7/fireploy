@@ -31,6 +31,12 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 
 Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
 
+### GitHub project sources
+
+Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
+
+Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. Source sync does not run Composer or publish the checkout.
+
 ### Django application database
 
 SQLite is the local default. The backend requirements install the MySQL driver. To use an existing MySQL server, set `DB_ENGINE=mysql` and the `MYSQL_*` settings in `backend/.env`. `MYSQL_SSL_CA` enables server identity verification for TLS. Review the migration plan before applying migrations and restart Django after changing the environment. See [MySQL setup](README.txt) for the migration commands.

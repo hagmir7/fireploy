@@ -6,3 +6,4 @@ django-allauth[headless,socialaccount]==65.23.1
 requests==2.34.2
 beautifulsoup4==4.15.0
 PyMySQL
+filelock==4.5.3

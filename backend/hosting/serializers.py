@@ -1,15 +1,13 @@
-import re
 import zipfile
 from pathlib import PurePosixPath
-from urllib.parse import urlparse
 
 from django.db import transaction
 from rest_framework import serializers
 
 from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
+from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_state, github_url
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
-GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
 
 
 class ItemSerializer(serializers.ModelSerializer):
@@ -195,30 +193,28 @@ def _check_archive(archive, required_files):
         )
 
 
-def _check_git_url(url):
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise serializers.ValidationError({"git_url": "Only https:// URLs are allowed."})
-    if parsed.username or parsed.password:
-        raise serializers.ValidationError({"git_url": "Do not put credentials in the URL."})
-    if any(c.isspace() for c in url):
-        raise serializers.ValidationError({"git_url": "Invalid URL."})
-
-
 class ProjectSerializer(serializers.ModelSerializer):
     technology_name = serializers.CharField(source="technology.name", read_only=True)
     template_name = serializers.CharField(source="template.name", read_only=True)
+    git_sync = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
         fields = [
             "id", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
-            "source_type", "source_archive", "git_url", "git_branch",
+            "source_type", "source_archive", "git_url", "git_branch", "git_sync",
             "domain", "docroot", "status", "created_at", "updated_at",
         ]
         read_only_fields = ["slug", "owner", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def get_git_sync(self, project):
+        if project.source_type != Project.Source.GIT:
+            return None
+        if hasattr(project, "_git_sync_result"):
+            return project._git_sync_result
+        return git_sync_state(project)
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
@@ -249,9 +245,14 @@ class ProjectSerializer(serializers.ModelSerializer):
         if source_type == Project.Source.GIT:
             if not get("git_url"):
                 raise serializers.ValidationError({"git_url": "Required for Git imports."})
-            _check_git_url(get("git_url"))
+            try:
+                attrs["git_url"] = github_url(get("git_url"))
+            except GitSyncError as exc:
+                raise serializers.ValidationError({
+                    "git_url": "Enter an HTTPS URL for a public GitHub repository."
+                }) from exc
             branch = get("git_branch") or "main"
-            if not GIT_BRANCH_RE.match(branch):
+            if not GIT_BRANCH.fullmatch(branch):
                 raise serializers.ValidationError({"git_branch": "Invalid branch name."})
             attrs["git_branch"] = branch
             attrs["source_archive"] = None

@@ -44,6 +44,21 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
   expect((await download).suggestedFilename()).toMatch(/deployment-\d+\.log/);
 });
 
+test("Git projects display the cloned commit and pull changes", async ({ page }) => {
+  await page.getByRole("button", { name: "New project" }).click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByRole("radio", { name: /Static site/ }).check();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Source", { exact: true }).selectOption("git");
+  await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Project name").fill("Git demo");
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Pull changes" }).click();
+  await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+});
+
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {
   await activeDomain(page, "test.example");
   await page.getByRole("button", { name: "Settings", exact: true }).click();

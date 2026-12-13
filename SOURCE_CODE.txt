@@ -90,6 +90,7 @@ Current pinned versions:
 | Radix UI / Lucide React | 1.8.4 / 1.91.0 |
 | Component utilities | `cn` 0.5.2, class-variance-authority 0.7.1, tw-animate-css 1.4.0 |
 | cPanel HTTP/HTML dependencies | requests 2.34.2, beautifulsoup4 4.15.0 |
+| Git checkout lock | filelock 4.5.3 |
 | Django MySQL driver | mysqlclient 2.3.2 |
 
 - Check `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json` for the installed dependency declarations.
@@ -192,7 +193,8 @@ This section describes the accumulated implementation, independently of the roll
 | Verified account workspaces | `backend/hosting/signals.py`, `services/workspace.py`, `management/commands/provision_workspace.py` | After email verification or an already-verified signup commits, create the empty `/home/sc4agha6919/www/users/<user-id>/` through cPanel File Manager. An optional `LOCAL_WORKSPACE_ROOT` creates the user directory locally for testing. Attempt both destinations independently and support retry with `manage.py provision_workspace <user-id>`. |
 | Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and a separate device-local drafts screen. Staff additionally manage the catalog and shared cPanel resources. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
-| Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with an HTTPS Git source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
+| Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
+| GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Git is required on the Django host. Store checkout data under `GIT_SOURCE_ROOT` outside public paths and keep source sync separate from publishing. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
@@ -322,6 +324,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ## Environment files and generated files
 
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
+- `GIT_SOURCE_ROOT` sets private source storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
@@ -369,6 +372,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 | 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
 | 2026-12-13 | Locale rules, cPanel test origin, browser test, guides, snapshot | Replaced absolute middleware rewrites and redirects with relative Next.js rules so cPanel listener ports stay internal. Documented building wecima.blog with the api.wecima.blog proxy destination. | ESLint, frontend unit tests, all five Playwright tests and WASM cPanel build passed. Local reverse-proxy checks passed in four locales, preserved queries and cookies, and reached live Django health and auth options. Public frontend redeployment remains pending. |
 | 2026-12-13 | cPanel frontend build, Tailwind PostCSS, demo boundary, guides, snapshot | Added a Webpack cPanel build that packages standalone Next.js output and static assets when native SWC is unavailable. | WASM-only Webpack and standard Turbopack builds passed. The standalone entrypoint served the Arabic RTL page, compiled Tailwind CSS and a WOFF2 font. ESLint, contract typecheck and frontend tests passed. |
@@ -378,7 +382,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Staff catalog, project workspace, API serializers, auth form, four languages, guides, snapshot | Added staff dashboard catalog management and a Projects screen for template-based ZIP and Git project creation. Preserved device-local drafts and used POST for the auth form fallback. | ESLint, frontend test suite, Next.js production build, Django system and migration checks, and all 60 backend tests passed. Chromium with an isolated Django database verified catalog create/edit, denied member catalog writes, ZIP/Git project creation, drafts, mobile and Arabic RTL. |
 | 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
 | 2026-12-13 | Workspace service, tests, guides, snapshot | Create only the user-ID directory on cPanel and in the optional local test root. | All 60 backend tests passed, including empty local workspaces, exact cPanel paths, and retry after partial creation. Django system and migration checks passed. |
-| 2026-12-13 | Workspace service, Django settings, tests, guides, snapshot | Added an optional local workspace root for testing alongside cPanel. Each destination is attempted independently. | All 60 backend tests passed, including creation under a temporary local root and cPanel provisioning despite a local filesystem error. Django system and migration checks passed. A read-only cPanel check found both site directories for user 2. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -687,7 +690,7 @@ FILE: BACKEND_GAPS.md
 | Deployment execution | `POST /api/deployments/` saves a pending record and its settings snapshot. The API has no active background worker to run it or update its logs. | The frontend queues the record and polls. The MSW demo simulates execution and provides sample logs. |
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
-| Uploaded source and local workspace | Django validates and saves ZIP uploads and provisions project directories when workspace destinations are configured. No deploy step extracts or publishes the source through the API. | The wizard shows upload progress and can cancel the browser request. A request already accepted by Django can still complete on the server. |
+| Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
 
 ## Assumptions
 
@@ -732,6 +735,12 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 | `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
 
 Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
+
+### GitHub project sources
+
+Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
+
+Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. Source sync does not run Composer or publish the checkout.
 
 ### Django application database
 
@@ -1329,7 +1338,10 @@ Use Django admin to mark an appropriate existing administrator account as staff.
 Platform catalog: create a category and technology, then create a template with
 its source requirements. The document root and required files use relative paths.
 Projects: choose a configured template and upload a ZIP up to 100 MB or enter
-an HTTPS Git repository and branch. Creating a project saves a workspace record.
+an HTTPS public GitHub repository and branch. Git projects attempt to clone
+when created. Open the project Overview to clone an existing project or pull
+changes. The Django host needs Git and a writable private GIT_SOURCE_ROOT
+(default ~/.fireploy-git).
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -1470,6 +1482,8 @@ CPANEL_USERNAME=
 CPANEL_PASSWORD=
 # Optional local copy for development. The Django process must be able to write here.
 LOCAL_WORKSPACE_ROOT=
+# Private Git checkouts. Leave blank to use ~/.fireploy-git outside the web root.
+GIT_SOURCE_ROOT=
 ```
 
 FILE: backend/hosting/__init__.py
@@ -2378,18 +2392,16 @@ class MySQLDatabasesView(SubdomainAdminView):
 
 FILE: backend/hosting/serializers.py
 ```python
-import re
 import zipfile
 from pathlib import PurePosixPath
-from urllib.parse import urlparse
 
 from django.db import transaction
 from rest_framework import serializers
 
 from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
+from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_state, github_url
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
-GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
 
 
 class ItemSerializer(serializers.ModelSerializer):
@@ -2575,30 +2587,28 @@ def _check_archive(archive, required_files):
         )
 
 
-def _check_git_url(url):
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise serializers.ValidationError({"git_url": "Only https:// URLs are allowed."})
-    if parsed.username or parsed.password:
-        raise serializers.ValidationError({"git_url": "Do not put credentials in the URL."})
-    if any(c.isspace() for c in url):
-        raise serializers.ValidationError({"git_url": "Invalid URL."})
-
-
 class ProjectSerializer(serializers.ModelSerializer):
     technology_name = serializers.CharField(source="technology.name", read_only=True)
     template_name = serializers.CharField(source="template.name", read_only=True)
+    git_sync = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
         fields = [
             "id", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
-            "source_type", "source_archive", "git_url", "git_branch",
+            "source_type", "source_archive", "git_url", "git_branch", "git_sync",
             "domain", "docroot", "status", "created_at", "updated_at",
         ]
         read_only_fields = ["slug", "owner", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def get_git_sync(self, project):
+        if project.source_type != Project.Source.GIT:
+            return None
+        if hasattr(project, "_git_sync_result"):
+            return project._git_sync_result
+        return git_sync_state(project)
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
@@ -2629,9 +2639,14 @@ class ProjectSerializer(serializers.ModelSerializer):
         if source_type == Project.Source.GIT:
             if not get("git_url"):
                 raise serializers.ValidationError({"git_url": "Required for Git imports."})
-            _check_git_url(get("git_url"))
+            try:
+                attrs["git_url"] = github_url(get("git_url"))
+            except GitSyncError as exc:
+                raise serializers.ValidationError({
+                    "git_url": "Enter an HTTPS URL for a public GitHub repository."
+                }) from exc
             branch = get("git_branch") or "main"
-            if not GIT_BRANCH_RE.match(branch):
+            if not GIT_BRANCH.fullmatch(branch):
                 raise serializers.ValidationError({"git_branch": "Invalid branch name."})
             attrs["git_branch"] = branch
             attrs["source_archive"] = None
@@ -3239,6 +3254,161 @@ class DomainService:
             logger.info("%s not listed yet (%s/%s)", domain, attempt, self.poll_checks)
             time.sleep(self.poll_delay)
         return False
+```
+
+FILE: backend/hosting/services/git_source.py
+```python
+"""Manage private, source-only checkouts of public GitHub repositories."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.conf import settings
+from filelock import FileLock, Timeout
+
+from .workspace import SLUG_RE
+
+
+GITHUB_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})/?", re.ASCII | re.IGNORECASE)
+GIT_BRANCH = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]{0,99}", re.ASCII)
+
+
+class GitSyncError(Exception):
+    pass
+
+
+def github_url(value):
+    match = GITHUB_REPOSITORY.fullmatch(value or "")
+    if not match:
+        raise GitSyncError("unsupported")
+    owner, name = match.groups()
+    name = name.removesuffix(".git")
+    if name in {"", ".", ".."}:
+        raise GitSyncError("unsupported")
+    return f"https://github.com/{owner}/{name}.git"
+
+
+def private_source_root():
+    root = Path(settings.GIT_SOURCE_ROOT).expanduser().resolve()
+    public_dirs = [Path.home() / path for path in ("www", "public_html")]
+    if settings.LOCAL_WORKSPACE_ROOT:
+        public_dirs.append(Path(settings.LOCAL_WORKSPACE_ROOT).expanduser())
+    if any(root.is_relative_to(path.resolve()) for path in public_dirs):
+        raise GitSyncError("unavailable")
+    return root
+
+
+def checkout_directory(project):
+    url = github_url(project.git_url)
+    if not GIT_BRANCH.fullmatch(project.git_branch) or not SLUG_RE.fullmatch(project.slug):
+        raise GitSyncError("unsupported")
+    version = hashlib.sha256(f"{url}\n{project.git_branch}".encode()).hexdigest()[:32]
+    return private_source_root() / str(project.owner_id) / project.slug / version
+
+
+def _sync_state(directory):
+    try:
+        state = json.loads((directory / "state.json").read_text())
+    except (OSError, ValueError):
+        return {"revision": "", "error": ""}
+    if not (directory / "checkout" / ".git").is_dir():
+        state["revision"] = ""
+    return state
+
+
+def git_sync_state(project):
+    try:
+        return _sync_state(checkout_directory(project))
+    except (GitSyncError, OSError) as error:
+        return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+
+
+def _git(*args, cwd):
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TMP", "TEMP", "TMPDIR") if key in os.environ}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_TERMINAL_PROMPT="0",
+        GIT_ALLOW_PROTOCOL="https",
+    )
+    try:
+        return subprocess.run(
+            ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "http.followRedirects=false",
+             "-c", "credential.helper=", "-c", "maintenance.auto=false", *args],
+            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            check=True, timeout=25,
+        ).stdout.strip()
+    except subprocess.TimeoutExpired as exc:
+        raise GitSyncError("timeout") from exc
+    except OSError as exc:
+        raise GitSyncError("unavailable") from exc
+    except subprocess.CalledProcessError as exc:
+        raise GitSyncError("failed") from exc
+
+
+def _update_checkout(project, directory):
+    checkout = directory / "checkout"
+    url = github_url(project.git_url)
+    if checkout.is_symlink():
+        raise GitSyncError("conflict")
+    if not checkout.exists():
+        with TemporaryDirectory(prefix="clone-", dir=directory) as staging:
+            source = Path(staging) / "checkout"
+            _git("clone", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules",
+                 "--branch", project.git_branch, "--", url, str(source), cwd=directory)
+            revision = _git("rev-parse", "HEAD", cwd=source)
+            source.rename(checkout)
+            return revision
+
+    metadata = checkout / ".git"
+    if metadata.is_symlink() or not metadata.is_dir():
+        raise GitSyncError("conflict")
+    if (
+        _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
+        or _git("status", "--porcelain", cwd=checkout)
+    ):
+        raise GitSyncError("conflict")
+    _git("fetch", "--no-tags", "--no-recurse-submodules", "--", url,
+         f"refs/heads/{project.git_branch}", cwd=checkout)
+    current = _git("rev-parse", "HEAD", cwd=checkout)
+    remote = _git("rev-parse", "FETCH_HEAD", cwd=checkout)
+    if current != remote:
+        try:
+            _git("merge-base", "--is-ancestor", current, remote, cwd=checkout)
+        except GitSyncError as exc:
+            if str(exc) == "failed":
+                raise GitSyncError("conflict") from exc
+            raise
+        _git("merge", "--ff-only", remote, cwd=checkout)
+    return remote
+
+
+def sync_git_source(project):
+    try:
+        directory = checkout_directory(project)
+        private_source_root().mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with FileLock(directory / "sync.lock", timeout=0):
+            state = _sync_state(directory)
+            try:
+                state = {"revision": _update_checkout(project, directory), "error": ""}
+            except GitSyncError as exc:
+                state["error"] = str(exc)
+            temp = directory / "state.tmp"
+            temp.write_text(json.dumps(state))
+            temp.replace(directory / "state.json")
+            return state
+    except Timeout:
+        return {**git_sync_state(project), "error": "busy"}
+    except GitSyncError as exc:
+        return {"revision": "", "error": str(exc)}
+    except OSError:
+        return {"revision": "", "error": "unavailable"}
 ```
 
 FILE: backend/hosting/services/mysql.py
@@ -4626,6 +4796,89 @@ class AuthenticationTests(TestCase):
         self.assertFalse(SocialAccount.objects.filter(user=user).exists())
 ```
 
+FILE: backend/hosting/test_git_source.py
+```python
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from .services.git_source import checkout_directory, git_sync_state, sync_git_source
+
+
+@skipUnless(shutil.which("git"), "Requires Git")
+class GitSourceTests(SimpleTestCase):
+    def test_clone_pull_and_preserve_local_edits(self):
+        run = subprocess.run
+
+        def fixture_git(cwd, *args):
+            return run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            origin = root / "origin"
+            origin.mkdir()
+            fixture_git(origin, "init", "-b", "main")
+            fixture_git(origin, "config", "user.email", "tests@example.test")
+            fixture_git(origin, "config", "user.name", "Fireploy test")
+            (origin / "README.md").write_text("first")
+            fixture_git(origin, "add", "README.md")
+            fixture_git(origin, "commit", "-m", "First commit")
+            initial = fixture_git(origin, "rev-parse", "HEAD")
+
+            url = "https://github.com/example/project.git"
+            project = SimpleNamespace(git_url=url, git_branch="main", owner_id=7, slug="example-project")
+
+            def use_local_fixture(args, **kwargs):
+                if url in args:
+                    args = [origin.as_uri() if arg == url else arg for arg in args]
+                    kwargs["env"]["GIT_ALLOW_PROTOCOL"] = "file"
+                return run(args, **kwargs)
+
+            with (
+                self.settings(GIT_SOURCE_ROOT=root / "private", LOCAL_WORKSPACE_ROOT=str(root / "public")),
+                patch("hosting.services.git_source.subprocess.run", side_effect=use_local_fixture),
+            ):
+                self.assertEqual(sync_git_source(project), {"revision": initial, "error": ""})
+                checkout = checkout_directory(project) / "checkout"
+                self.assertEqual((checkout / "README.md").read_text(), "first")
+
+                (origin / "README.md").write_text("second")
+                fixture_git(origin, "commit", "-am", "Second commit")
+                updated = fixture_git(origin, "rev-parse", "HEAD")
+                self.assertEqual(sync_git_source(project), {"revision": updated, "error": ""})
+                self.assertEqual(git_sync_state(project)["revision"], updated)
+                self.assertEqual((checkout / "README.md").read_text(), "second")
+                self.assertEqual(sync_git_source(project)["revision"], updated)
+
+                (checkout / "README.md").write_text("local edit")
+                self.assertEqual(sync_git_source(project), {"revision": updated, "error": "conflict"})
+                self.assertEqual((checkout / "README.md").read_text(), "local edit")
+
+                project.git_branch = "unknown"
+                self.assertEqual(sync_git_source(project), {"revision": "", "error": "failed"})
+                self.assertFalse((checkout_directory(project) / "checkout").exists())
+                fixture_git(origin, "branch", "unknown")
+                self.assertEqual(sync_git_source(project), {"revision": updated, "error": ""})
+
+    def test_rejects_hosts_and_public_checkout_storage(self):
+        project = SimpleNamespace(
+            git_url="https://not-github.example/project/repo", git_branch="main",
+            owner_id=7, slug="example-project",
+        )
+        self.assertEqual(sync_git_source(project)["error"], "unsupported")
+        project.git_url = "https://github.com/example/project"
+        with TemporaryDirectory() as directory, self.settings(
+            GIT_SOURCE_ROOT=Path(directory) / "sources", LOCAL_WORKSPACE_ROOT=directory,
+        ):
+            self.assertEqual(sync_git_source(project)["error"], "unavailable")
+```
+
 FILE: backend/hosting/test_management.py
 ```python
 from dataclasses import asdict
@@ -4755,25 +5008,36 @@ class HostingManagementTests(TestCase):
         self.assertIn("category", response.json())
 
         self.client.force_login(self.member)
-        with TemporaryDirectory() as root, self.settings(LOCAL_WORKSPACE_ROOT=root):
+        state = {"revision": "a" * 40, "error": ""}
+        with (
+            TemporaryDirectory() as root,
+            self.settings(LOCAL_WORKSPACE_ROOT=root),
+            patch("hosting.views.sync_git_source", return_value=state) as sync,
+        ):
             response = self.client.post("/api/projects/", {
                 "name": "Sample",
                 "technology": technology.pk,
                 "template": template_id,
                 "source_type": "git",
-                "git_url": "https://example.test/project",
+                "git_url": "https://github.com/example/project",
             }, format="json")
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["owner"], self.member.pk)
+            self.assertEqual(project["git_sync"], state)
+            sync.assert_called_once()
             self.assertTrue((Path(root) / str(self.member.pk) / project["slug"]).is_dir())
             path = f"/api/projects/{project['id']}/"
             renamed = self.client.patch(path, {"name": "New name"}, format="json")
             self.assertEqual(renamed.status_code, 200, renamed.content)
             self.assertEqual(renamed.json()["slug"], project["slug"])
+            self.assertEqual(self.client.post(f"{path}sync-source/").json(), state)
+            self.assertEqual(sync.call_count, 2)
 
-        self.client.force_login(get_user_model().objects.create_user(username="outsider"))
-        self.assertEqual(self.client.get(path).status_code, 404)
+            self.client.force_login(get_user_model().objects.create_user(username="outsider"))
+            self.assertEqual(self.client.get(path).status_code, 404)
+            self.assertEqual(self.client.post(f"{path}sync-source/").status_code, 404)
+            self.assertEqual(sync.call_count, 2)
 
 
 class MySQLRollbackTests(TestCase):
@@ -5299,6 +5563,7 @@ from .serializers import (
     TemplateSerializer,
 )
 from .services import CPanelClient, DomainService, SubdomainService
+from .services.git_source import sync_git_source
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -5610,6 +5875,15 @@ class ProjectViewSet(ModelViewSet):
                 project.source_archive.delete(save=False)
             project.delete()
             raise WorkspaceUnavailable()
+        if project.source_type == Project.Source.GIT:
+            project._git_sync_result = sync_git_source(project)
+
+    @action(detail=True, methods=["post"], url_path="sync-source")
+    def sync_source(self, request, pk=None):
+        project = self.get_object()
+        if project.source_type != Project.Source.GIT:
+            raise ValidationError("Only Git projects can sync source code.")
+        return Response(sync_git_source(project))
 
 
 class DeploymentViewSet(ModelViewSet):
@@ -6192,6 +6466,7 @@ load_dotenv(BASE_DIR / ".env")
 CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
 CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
 LOCAL_WORKSPACE_ROOT = os.environ.get("LOCAL_WORKSPACE_ROOT", "").strip()
+GIT_SOURCE_ROOT = Path(os.environ.get("GIT_SOURCE_ROOT", "").strip() or Path.home() / ".fireploy-git")
 
 MAX_DOMAINS_PER_USER = 5
 
@@ -6437,6 +6712,7 @@ django-allauth[headless,socialaccount]==65.23.1
 requests==2.34.2
 beautifulsoup4==4.15.0
 PyMySQL
+filelock==4.5.3
 ```
 
 FILE: dev.py
@@ -8614,7 +8890,7 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
               {t("catalog.requiredFiles")} <bdi>{template.deploy_config.required_files.join(", ")}</bdi>
             </p>}
           </div> : <div className="grid min-w-0 gap-4 sm:grid-cols-[2fr_1fr]">
-            <Input label={t("workspace.repository")} error={fields.git_url} value={url}
+            <Input label={t("workspace.repository")} hint={t("workspace.gitPublicHint")} error={fields.git_url} value={url}
               onChange={event => setUrl(event.target.value)} required dir="ltr" />
             <Input label={t("workspace.branch")} error={fields.git_branch} value={branch}
               onChange={event => setBranch(event.target.value)} required maxLength={100} dir="ltr" />
@@ -8653,7 +8929,7 @@ FILE: frontend/components/management/projects-panel.jsx
 "use client";
 
 import { useState } from "react";
-import { Folder, LayoutGrid, List, Plus } from "lucide-react";
+import { Folder, GitPullRequest, LayoutGrid, List, Plus } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -8672,6 +8948,17 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
   const operation = useOperation(onBusy);
   const domains = useCollection(ownedDomainsEnabled && tab === "overview" ? routes.domains : null);
   const owner = project.owner ?? (user.is_staff ? null : user.id);
+  const git = project.git_sync;
+
+  function syncSource() {
+    operation.run(async notice => {
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}sync-source/`, { method: "POST" });
+      update({ ...project, git_sync: body });
+      if (!body.error) {
+        notice(t(body.revision === git?.revision ? "workspace.gitCurrent" : "workspace.gitUpdated"));
+      }
+    });
+  }
 
   function rename(event) {
     event.preventDefault();
@@ -8686,7 +8973,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
   return <>
     <WorkspaceTabs values={["overview", "deployments", ...(ownedDomainsEnabled ? ["domains"] : []), "settings"]}
       value={tab} setValue={setTab} disabled={operation.busy} />
-    {tab === "overview" && <dl className="grid gap-4 text-sm sm:grid-cols-2">
+    {tab === "overview" && <><dl className="grid gap-4 text-sm sm:grid-cols-2">
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.status")}</dt><dd><StatusBadge scope="project" status={project.status} /></dd></div>
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.template")}</dt><dd dir="auto">{project.template_name || project.technology_name}</dd></div>
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.source")}</dt><dd className="break-all">
@@ -8700,7 +8987,21 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
         <ul>{domains.rows.filter(row => String(row.project) === String(project.id)).map(row => <li key={row.id}><bdi>{row.name}</bdi></li>)}</ul>
         {!ownedDomainsEnabled && (project.domain || "—")}
       </dd></div>
-    </dl>}
+    </dl>
+    {project.source_type === "git" && <section className="mt-5 space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={operation.busy} onClick={syncSource}>
+          <GitPullRequest aria-hidden="true" />
+          {t(git?.revision ? "workspace.gitPull" : "workspace.gitClone")}
+        </Button>
+        {git?.revision && <span className="text-sm text-muted-foreground">
+          {t("workspace.gitCommit")} <code dir="ltr" title={git.revision}>{git.revision.slice(0, 8)}</code>
+        </span>}
+      </div>
+      <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
+      {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
+      <Feedback operation={operation} />
+    </section>}</>}
     {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy={initialTab === "deployments"} onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
@@ -8795,7 +9096,7 @@ export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
       </ListState>
     </>}
     {wizard ? <ProjectWizard operation={operation} onClose={() => setWizard(false)} onCreated={project => {
-      setWizard(false); setFromWizard(true); setSelected(project);
+      setWizard(false); setFromWizard(project.source_type !== "git"); setSelected(project);
     }} /> : <Feedback operation={operation} />}
     {removing && <Confirm target={selected.name} descriptionKey="contract.filesRemain" busy={operation.busy}
       onCancel={() => setRemoving(false)} onConfirm={remove} />}
@@ -10993,13 +11294,10 @@ export const BRANCH_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$/;
 
 /** @param {string} value */
 export function validGitUrl(value) {
-  if (!/^https:\/\//i.test(value) || /\s/.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return !url.username && !url.password && !!url.hostname;
-  } catch {
-    return false;
-  }
+  const match = /^https:\/\/github\.com\/[a-z0-9-]{1,39}\/([a-z0-9_.-]{1,100})\/?$/i.exec(value);
+  if (!match || /\s/.test(value)) return false;
+  const name = match[1].replace(/\.git$/, "");
+  return !!name && name !== "." && name !== "..";
 }
 
 /** @param {string} value */
@@ -11102,12 +11400,13 @@ const catalog = name.extend({ description: z.string(), icon: z.string().optional
 const template = catalog.extend({
   category: id, category_name: z.string(), technology: id, technology_name: z.string(),
 });
+const gitSync = z.object({ revision: z.string(), error: z.string() });
 const project = name.extend({
   slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
-  created_at: z.string(), updated_at: z.string(),
+  created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
 });
 const deployment = z.object({
   id, project: id, status: z.enum(["pending", "running", "success", "failed"]),
@@ -11142,6 +11441,7 @@ export function validateWorkspaceResponse(path, method, status, body) {
   const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project, deployments: deployment };
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
+  if (resource === "projects" && action === "sync-source") schema = gitSync;
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :
       action === "config" ? domainSettings : domain;
@@ -11465,7 +11765,7 @@ FILE: frontend/messages/ar.json
   "contract.back": "رجوع",
   "contract.dropZip": "أفلِت ملف ZIP هنا أو اختر ملفًا.",
   "contract.zipError": "اختر ملف ZIP لا يتجاوز 100 ميغابايت.",
-  "contract.gitError": "أدخل رابط HTTPS بلا مسافات أو بيانات اعتماد.",
+  "contract.gitError": "استخدم رابط HTTPS لمستودع عام على GitHub.",
   "contract.branchError": "استخدم اسم فرع Git صالحًا لا يتجاوز 100 حرف.",
   "contract.required": "أدخل قيمة.",
   "contract.uploadProgress": "تقدّم الرفع",
@@ -11552,7 +11852,20 @@ FILE: frontend/messages/ar.json
   "contract.dnsError.ttl": "أدخل عددًا صحيحًا من 300 إلى 86400.",
   "contract.dnsError.priority": "أدخل عددًا صحيحًا من 0 إلى 65535.",
   "contract.demo": "مساحة عمل تجريبية. تبقى التغييرات في هذه الجلسة.",
-  "contract.demoFailed": "تعذّر بدء العرض التجريبي. أعد تحميل الصفحة للمحاولة مجددًا."
+  "contract.demoFailed": "تعذّر بدء العرض التجريبي. أعد تحميل الصفحة للمحاولة مجددًا.",
+  "workspace.gitPublicHint": "استخدم رابط HTTPS لمستودع عام على GitHub.",
+  "workspace.gitClone": "استنساخ المستودع",
+  "workspace.gitPull": "جلب التغييرات",
+  "workspace.gitCommit": "معرّف الالتزام",
+  "workspace.gitCurrent": "المصدر محدّث بالفعل.",
+  "workspace.gitUpdated": "تمت مزامنة المستودع.",
+  "workspace.gitSyncHint": "تحدّث المزامنة مصدر المشروع. النشر خطوة منفصلة.",
+  "workspace.gitSyncError.failed": "تعذّرت المزامنة. تأكّد من أن المستودع عام وأن الفرع موجود.",
+  "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
+  "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
+  "workspace.gitSyncError.unavailable": "مخزن مصادر Git غير متاح. اتصل بمسؤول المنصة.",
+  "workspace.gitSyncError.unsupported": "استخدم مستودع GitHub عامًا وفرعًا صالحًا.",
+  "workspace.gitSyncError.busy": "المزامنة جارية بالفعل. انتظر ثم حاول مرة أخرى."
 }
 ```
 
@@ -11861,7 +12174,7 @@ FILE: frontend/messages/en.json
   "contract.back": "Back",
   "contract.dropZip": "Drop a ZIP file here or choose a file.",
   "contract.zipError": "Choose a ZIP file of at most 100 MB.",
-  "contract.gitError": "Enter an HTTPS URL without spaces or credentials.",
+  "contract.gitError": "Use the HTTPS URL of a public GitHub repository.",
   "contract.branchError": "Use a valid Git branch name of up to 100 characters.",
   "contract.required": "Enter a value.",
   "contract.uploadProgress": "Upload progress",
@@ -11948,7 +12261,20 @@ FILE: frontend/messages/en.json
   "contract.dnsError.ttl": "Enter a whole number from 300 to 86400.",
   "contract.dnsError.priority": "Enter a whole number from 0 to 65535.",
   "contract.demo": "Demo workspace. Changes stay in this session.",
-  "contract.demoFailed": "The demo could not start. Reload the page to retry."
+  "contract.demoFailed": "The demo could not start. Reload the page to retry.",
+  "workspace.gitPublicHint": "Use the HTTPS URL of a public GitHub repository.",
+  "workspace.gitClone": "Clone repository",
+  "workspace.gitPull": "Pull changes",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Already up to date.",
+  "workspace.gitUpdated": "Repository synced.",
+  "workspace.gitSyncHint": "Sync updates the project source. Publishing is a separate step.",
+  "workspace.gitSyncError.failed": "Could not sync. Check that the repository is public and the branch exists.",
+  "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
+  "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",
+  "workspace.gitSyncError.unavailable": "Git source storage is unavailable. Contact the platform administrator.",
+  "workspace.gitSyncError.unsupported": "Use a public GitHub repository and a valid branch.",
+  "workspace.gitSyncError.busy": "A sync is already running. Wait and try again."
 }
 ```
 
@@ -12257,7 +12583,7 @@ FILE: frontend/messages/es.json
   "contract.back": "Volver",
   "contract.dropZip": "Suelta un archivo ZIP aquí o selecciona un archivo.",
   "contract.zipError": "Elige un archivo ZIP de hasta 100 MB.",
-  "contract.gitError": "Introduce una URL HTTPS sin espacios ni credenciales.",
+  "contract.gitError": "Usa la URL HTTPS de un repositorio público de GitHub.",
   "contract.branchError": "Usa un nombre de rama Git válido de hasta 100 caracteres.",
   "contract.required": "Introduce un valor.",
   "contract.uploadProgress": "Progreso de subida",
@@ -12344,7 +12670,20 @@ FILE: frontend/messages/es.json
   "contract.dnsError.ttl": "Introduce un entero entre 300 y 86400.",
   "contract.dnsError.priority": "Introduce un entero entre 0 y 65535.",
   "contract.demo": "Espacio de demostración. Los cambios se conservan en esta sesión.",
-  "contract.demoFailed": "No se pudo iniciar la demostración. Recarga la página para reintentar."
+  "contract.demoFailed": "No se pudo iniciar la demostración. Recarga la página para reintentar.",
+  "workspace.gitPublicHint": "Usa la URL HTTPS de un repositorio público de GitHub.",
+  "workspace.gitClone": "Clonar repositorio",
+  "workspace.gitPull": "Traer cambios",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Ya está actualizado.",
+  "workspace.gitUpdated": "Repositorio sincronizado.",
+  "workspace.gitSyncHint": "La sincronización actualiza el código fuente. La publicación es un paso aparte.",
+  "workspace.gitSyncError.failed": "No se pudo sincronizar. Comprueba que el repositorio sea público y que exista la rama.",
+  "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
+  "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",
+  "workspace.gitSyncError.unavailable": "El almacenamiento de Git no está disponible. Contacta con la administración de la plataforma.",
+  "workspace.gitSyncError.unsupported": "Usa un repositorio público de GitHub y una rama válida.",
+  "workspace.gitSyncError.busy": "Ya hay una sincronización en curso. Espera y vuelve a intentarlo."
 }
 ```
 
@@ -12653,7 +12992,7 @@ FILE: frontend/messages/fr.json
   "contract.back": "Retour",
   "contract.dropZip": "Déposez une archive ZIP ici ou choisissez un fichier.",
   "contract.zipError": "Choisissez une archive ZIP de 100 Mo maximum.",
-  "contract.gitError": "Saisissez une URL HTTPS sans espaces ni identifiants.",
+  "contract.gitError": "Utilisez l’URL HTTPS d’un dépôt GitHub public.",
   "contract.branchError": "Utilisez un nom de branche Git valide de 100 caractères maximum.",
   "contract.required": "Saisissez une valeur.",
   "contract.uploadProgress": "Progression de l’envoi",
@@ -12740,7 +13079,20 @@ FILE: frontend/messages/fr.json
   "contract.dnsError.ttl": "Saisissez un entier entre 300 et 86400.",
   "contract.dnsError.priority": "Saisissez un entier entre 0 et 65535.",
   "contract.demo": "Espace de démonstration. Les modifications restent dans cette session.",
-  "contract.demoFailed": "Impossible de démarrer la démonstration. Rechargez la page pour réessayer."
+  "contract.demoFailed": "Impossible de démarrer la démonstration. Rechargez la page pour réessayer.",
+  "workspace.gitPublicHint": "Utilisez l’URL HTTPS d’un dépôt GitHub public.",
+  "workspace.gitClone": "Cloner le dépôt",
+  "workspace.gitPull": "Récupérer les modifications",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Déjà à jour.",
+  "workspace.gitUpdated": "Dépôt synchronisé.",
+  "workspace.gitSyncHint": "La synchronisation met à jour le code source. La publication est une étape distincte.",
+  "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
+  "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
+  "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",
+  "workspace.gitSyncError.unavailable": "Le stockage Git est indisponible. Contactez l’administration de la plateforme.",
+  "workspace.gitSyncError.unsupported": "Utilisez un dépôt GitHub public et une branche valide.",
+  "workspace.gitSyncError.busy": "Une synchronisation est déjà en cours. Patientez puis réessayez."
 }
 ```
 
@@ -12919,15 +13271,23 @@ export function createDemoHandlers({ staff = false } = {}) {
       const template = find(templates, data.template);
       if (!template) return json({ template: ["Select a template."] }, 400);
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
-      if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use HTTPS."] }, 400);
+      if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
       const id = nextId();
       const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
-        created_at: now(), updated_at: now() };
+        created_at: now(), updated_at: now(),
+        git_sync: data.source_type === "git" ? { revision: "a11ce001".padEnd(40, "0"), error: "" } : null };
       projects.unshift(row);
       return json(projectRow(row), 201);
+    }),
+    http.post("/api/projects/:id/sync-source/", ({ params }) => {
+      const row = find(projects, params.id);
+      if (!row) return missing();
+      if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
+      row.git_sync = { revision: "a11ce002".padEnd(40, "0"), error: "" };
+      return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
       const row = find(projects, params.id);
@@ -22927,6 +23287,21 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
   expect((await download).suggestedFilename()).toMatch(/deployment-\d+\.log/);
 });
 
+test("Git projects display the cloned commit and pull changes", async ({ page }) => {
+  await page.getByRole("button", { name: "New project" }).click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByRole("radio", { name: /Static site/ }).check();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Source", { exact: true }).selectOption("git");
+  await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Project name").fill("Git demo");
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Pull changes" }).click();
+  await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+});
+
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {
   await activeDomain(page, "test.example");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -23093,9 +23468,10 @@ test("polling backs off to ten seconds and stops on terminal statuses", () => {
 
 test("log output is plain text and source URLs reject credentials", () => {
   assert.equal(plainLogs("\x1b[31merror\x1b[0m\n\x1b]8;;https://example.test\x07link\x1b]8;;\x07"), "error\nlink");
-  assert.equal(validGitUrl("https://example.test/user/repo"), true);
-  assert.equal(validGitUrl("https://token@example.test/user/repo"), false);
-  assert.equal(validGitUrl("https://example.test/user repo"), false);
+  assert.equal(validGitUrl("https://github.com/user/repo"), true);
+  assert.equal(validGitUrl("https://token@github.com/user/repo"), false);
+  assert.equal(validGitUrl("https://github.com/user repo"), false);
+  assert.equal(validGitUrl("https://example.test/user/repo"), false);
   assert.equal(validRedirect("https://example.test/path"), true);
   assert.equal(validRedirect("https://example.test/%2F"), false);
 });

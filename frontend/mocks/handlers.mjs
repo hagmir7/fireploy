@@ -122,15 +122,23 @@ export function createDemoHandlers({ staff = false } = {}) {
       const template = find(templates, data.template);
       if (!template) return json({ template: ["Select a template."] }, 400);
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
-      if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use HTTPS."] }, 400);
+      if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
       const id = nextId();
       const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
-        created_at: now(), updated_at: now() };
+        created_at: now(), updated_at: now(),
+        git_sync: data.source_type === "git" ? { revision: "a11ce001".padEnd(40, "0"), error: "" } : null };
       projects.unshift(row);
       return json(projectRow(row), 201);
+    }),
+    http.post("/api/projects/:id/sync-source/", ({ params }) => {
+      const row = find(projects, params.id);
+      if (!row) return missing();
+      if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
+      row.git_sync = { revision: "a11ce002".padEnd(40, "0"), error: "" };
+      return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
       const row = find(projects, params.id);

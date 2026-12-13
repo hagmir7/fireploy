@@ -536,7 +536,10 @@ Use Django admin to mark an appropriate existing administrator account as staff.
 Platform catalog: create a category and technology, then create a template with
 its source requirements. The document root and required files use relative paths.
 Projects: choose a configured template and upload a ZIP up to 100 MB or enter
-an HTTPS Git repository and branch. Creating a project saves a workspace record.
+an HTTPS public GitHub repository and branch. Git projects attempt to clone
+when created. Open the project Overview to clone an existing project or pull
+changes. The Django host needs Git and a writable private GIT_SOURCE_ROOT
+(default ~/.fireploy-git).
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.

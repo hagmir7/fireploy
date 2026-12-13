@@ -301,7 +301,7 @@
   "contract.back": "Volver",
   "contract.dropZip": "Suelta un archivo ZIP aquí o selecciona un archivo.",
   "contract.zipError": "Elige un archivo ZIP de hasta 100 MB.",
-  "contract.gitError": "Introduce una URL HTTPS sin espacios ni credenciales.",
+  "contract.gitError": "Usa la URL HTTPS de un repositorio público de GitHub.",
   "contract.branchError": "Usa un nombre de rama Git válido de hasta 100 caracteres.",
   "contract.required": "Introduce un valor.",
   "contract.uploadProgress": "Progreso de subida",
@@ -388,5 +388,18 @@
   "contract.dnsError.ttl": "Introduce un entero entre 300 y 86400.",
   "contract.dnsError.priority": "Introduce un entero entre 0 y 65535.",
   "contract.demo": "Espacio de demostración. Los cambios se conservan en esta sesión.",
-  "contract.demoFailed": "No se pudo iniciar la demostración. Recarga la página para reintentar."
+  "contract.demoFailed": "No se pudo iniciar la demostración. Recarga la página para reintentar.",
+  "workspace.gitPublicHint": "Usa la URL HTTPS de un repositorio público de GitHub.",
+  "workspace.gitClone": "Clonar repositorio",
+  "workspace.gitPull": "Traer cambios",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Ya está actualizado.",
+  "workspace.gitUpdated": "Repositorio sincronizado.",
+  "workspace.gitSyncHint": "La sincronización actualiza el código fuente. La publicación es un paso aparte.",
+  "workspace.gitSyncError.failed": "No se pudo sincronizar. Comprueba que el repositorio sea público y que exista la rama.",
+  "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
+  "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",
+  "workspace.gitSyncError.unavailable": "El almacenamiento de Git no está disponible. Contacta con la administración de la plataforma.",
+  "workspace.gitSyncError.unsupported": "Usa un repositorio público de GitHub y una rama válida.",
+  "workspace.gitSyncError.busy": "Ya hay una sincronización en curso. Espera y vuelve a intentarlo."
 }

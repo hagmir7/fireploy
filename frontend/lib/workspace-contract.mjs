@@ -23,13 +23,10 @@ export const BRANCH_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$/;
 
 /** @param {string} value */
 export function validGitUrl(value) {
-  if (!/^https:\/\//i.test(value) || /\s/.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return !url.username && !url.password && !!url.hostname;
-  } catch {
-    return false;
-  }
+  const match = /^https:\/\/github\.com\/[a-z0-9-]{1,39}\/([a-z0-9_.-]{1,100})\/?$/i.exec(value);
+  if (!match || /\s/.test(value)) return false;
+  const name = match[1].replace(/\.git$/, "");
+  return !!name && name !== "." && name !== "..";
 }
 
 /** @param {string} value */

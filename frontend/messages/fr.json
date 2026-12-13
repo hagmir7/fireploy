@@ -301,7 +301,7 @@
   "contract.back": "Retour",
   "contract.dropZip": "Déposez une archive ZIP ici ou choisissez un fichier.",
   "contract.zipError": "Choisissez une archive ZIP de 100 Mo maximum.",
-  "contract.gitError": "Saisissez une URL HTTPS sans espaces ni identifiants.",
+  "contract.gitError": "Utilisez l’URL HTTPS d’un dépôt GitHub public.",
   "contract.branchError": "Utilisez un nom de branche Git valide de 100 caractères maximum.",
   "contract.required": "Saisissez une valeur.",
   "contract.uploadProgress": "Progression de l’envoi",
@@ -388,5 +388,18 @@
   "contract.dnsError.ttl": "Saisissez un entier entre 300 et 86400.",
   "contract.dnsError.priority": "Saisissez un entier entre 0 et 65535.",
   "contract.demo": "Espace de démonstration. Les modifications restent dans cette session.",
-  "contract.demoFailed": "Impossible de démarrer la démonstration. Rechargez la page pour réessayer."
+  "contract.demoFailed": "Impossible de démarrer la démonstration. Rechargez la page pour réessayer.",
+  "workspace.gitPublicHint": "Utilisez l’URL HTTPS d’un dépôt GitHub public.",
+  "workspace.gitClone": "Cloner le dépôt",
+  "workspace.gitPull": "Récupérer les modifications",
+  "workspace.gitCommit": "Commit",
+  "workspace.gitCurrent": "Déjà à jour.",
+  "workspace.gitUpdated": "Dépôt synchronisé.",
+  "workspace.gitSyncHint": "La synchronisation met à jour le code source. La publication est une étape distincte.",
+  "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
+  "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
+  "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",
+  "workspace.gitSyncError.unavailable": "Le stockage Git est indisponible. Contactez l’administration de la plateforme.",
+  "workspace.gitSyncError.unsupported": "Utilisez un dépôt GitHub public et une branche valide.",
+  "workspace.gitSyncError.busy": "Une synchronisation est déjà en cours. Patientez puis réessayez."
 }
