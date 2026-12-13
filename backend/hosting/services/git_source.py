@@ -1,7 +1,9 @@
 """Manage private, source-only checkouts of public GitHub repositories."""
 
+import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -12,6 +14,8 @@ from django.conf import settings
 from filelock import FileLock, Timeout
 
 from .workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
+
+logger = logging.getLogger(__name__)
 
 
 GITHUB_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})/?", re.ASCII | re.IGNORECASE)
@@ -40,7 +44,7 @@ def private_source_root():
     if settings.LOCAL_WORKSPACE_ROOT:
         public_dirs.append(Path(settings.LOCAL_WORKSPACE_ROOT).expanduser())
     if any(root.is_relative_to(path.resolve()) for path in public_dirs):
-        raise GitSyncError("unavailable")
+        raise GitSyncError("storage_path")
     return root
 
 
@@ -58,12 +62,12 @@ def _checkout_path(project, directory):
 
     if Path.home().resolve() == Path(CPANEL_HOME).resolve():
         if not settings.GIT_PROJECT_ROOT_HTTP_PROTECTED:
-            raise GitSyncError("unavailable")
+            raise GitSyncError("workspace_protection")
         root = Path(WORKSPACE_ROOT).resolve()
     elif settings.LOCAL_WORKSPACE_ROOT:
         root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
     else:
-        raise GitSyncError("unavailable")
+        raise GitSyncError("workspace_missing")
 
     checkout = root / str(int(project.owner_id)) / project.slug
     if checkout.resolve() != checkout:
@@ -74,6 +78,14 @@ def _checkout_path(project, directory):
 def _has_checkout(checkout):
     metadata = checkout / ".git"
     return not checkout.is_symlink() and not metadata.is_symlink() and metadata.is_dir()
+
+
+def _storage_error(error):
+    if error.errno == errno.EXDEV:
+        return "storage_filesystem"
+    if error.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+        return "storage_permissions"
+    return "unavailable"
 
 
 def _sync_state(directory, checkout):
@@ -91,7 +103,7 @@ def git_sync_state(project):
         directory = checkout_directory(project)
         return _sync_state(directory, _existing_checkout(project, directory))
     except (GitSyncError, OSError) as error:
-        return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+        return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else _storage_error(error)}
 
 
 def _existing_checkout(project, directory):
@@ -164,8 +176,10 @@ def _git(*args, cwd):
         ).stdout.strip()
     except subprocess.TimeoutExpired as exc:
         raise GitSyncError("timeout") from exc
+    except FileNotFoundError as exc:
+        raise GitSyncError("git_start_failed") from exc
     except OSError as exc:
-        raise GitSyncError("unavailable") from exc
+        raise GitSyncError(_storage_error(exc)) from exc
     except subprocess.CalledProcessError as exc:
         raise GitSyncError("failed") from exc
 
@@ -219,8 +233,10 @@ def sync_git_source(project):
                 if settings.GIT_WORKSPACE_CHECKOUTS:
                     _prepare_workspace(project, directory, checkout)
                 state = {"revision": _update_checkout(project, directory, checkout), "error": ""}
-            except GitSyncError as exc:
-                state["error"] = str(exc)
+            except (GitSyncError, OSError) as exc:
+                state["error"] = str(exc) if isinstance(exc, GitSyncError) else _storage_error(exc)
+                if isinstance(exc, OSError):
+                    logger.warning("Git workspace update failed for project %s: %s", project.slug, exc)
             temp = directory / "state.tmp"
             temp.write_text(json.dumps(state))
             temp.replace(directory / "state.json")
@@ -229,5 +245,6 @@ def sync_git_source(project):
         return {**git_sync_state(project), "error": "busy"}
     except GitSyncError as exc:
         return {"revision": "", "error": str(exc)}
-    except OSError:
-        return {"revision": "", "error": "unavailable"}
+    except OSError as exc:
+        logger.warning("Git state storage failed for project %s: %s", project.slug, exc)
+        return {**git_sync_state(project), "error": _storage_error(exc)}

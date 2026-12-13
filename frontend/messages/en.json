@@ -406,6 +406,12 @@
   "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
   "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",
   "workspace.gitSyncError.unavailable": "Git source storage is unavailable. Contact the platform administrator.",
+  "workspace.gitSyncError.workspace_protection": "The hosting administrator must protect the project folder from public web access before Git can clone here.",
+  "workspace.gitSyncError.workspace_missing": "The Django server has no local workspace folder configured for Git.",
+  "workspace.gitSyncError.storage_path": "Git state must be stored outside the web root.",
+  "workspace.gitSyncError.storage_permissions": "The Django server cannot write to the Git workspace or state folder.",
+  "workspace.gitSyncError.storage_filesystem": "The Git state folder and project workspace must be on the same filesystem.",
+  "workspace.gitSyncError.git_start_failed": "The Django server could not start Git. Check its installation and working directory.",
   "workspace.gitSyncError.unsupported": "Use a public GitHub repository and a valid branch.",
   "workspace.gitSyncError.busy": "A sync is already running. Wait and try again."
 }

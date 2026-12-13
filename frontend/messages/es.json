@@ -406,6 +406,12 @@
   "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
   "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",
   "workspace.gitSyncError.unavailable": "El almacenamiento de Git no está disponible. Contacta con la administración de la plataforma.",
+  "workspace.gitSyncError.workspace_protection": "El administrador del alojamiento debe bloquear el acceso web público a la carpeta del proyecto antes de clonar el repositorio.",
+  "workspace.gitSyncError.workspace_missing": "El servidor de Django no tiene configurada una carpeta local de trabajo para Git.",
+  "workspace.gitSyncError.storage_path": "Los datos de Git deben guardarse fuera de la raíz web.",
+  "workspace.gitSyncError.storage_permissions": "El servidor de Django no puede escribir en la carpeta de trabajo o de datos de Git.",
+  "workspace.gitSyncError.storage_filesystem": "La carpeta de datos de Git y la carpeta del proyecto deben estar en el mismo sistema de archivos.",
+  "workspace.gitSyncError.git_start_failed": "El servidor de Django no pudo iniciar Git. Comprueba la instalación y el directorio de trabajo.",
   "workspace.gitSyncError.unsupported": "Usa un repositorio público de GitHub y una rama válida.",
   "workspace.gitSyncError.busy": "Ya hay una sincronización en curso. Espera y vuelve a intentarlo."
 }

@@ -55,6 +55,8 @@ Apply the protection to every web server and virtual host that can serve the phy
 
 Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem. On the next **Pull changes**, Fireploy can move an existing private checkout into an empty project folder or move a sole checkout from the previous `source/<source-version>/` layout into the project root. The move preserves local edits. A destination with unrelated files or multiple old checkouts reports a conflict and preserves the files.
 
+If sync reports a storage error, check the specific message on the project overview. The Django process needs Git on its `PATH` and write access to the project workspace and the private `GIT_SOURCE_ROOT` outside the web root. On cPanel, enabling workspace checkouts without confirming server-level protection blocks the clone. After configuring protection and setting `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` in the running Django application's environment, restart Django and retry the sync.
+
 ### Default project domains
 
 Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.

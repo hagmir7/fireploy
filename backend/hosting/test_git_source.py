@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 import shutil
 import subprocess
@@ -132,7 +133,7 @@ class GitSourceTests(SimpleTestCase):
         with TemporaryDirectory() as directory, self.settings(
             GIT_SOURCE_ROOT=Path(directory) / "sources", LOCAL_WORKSPACE_ROOT=directory,
         ):
-            self.assertEqual(sync_git_source(project)["error"], "unavailable")
+            self.assertEqual(sync_git_source(project)["error"], "storage_path")
 
     def test_cpanel_root_checkout_requires_http_protection_setting(self):
         project = SimpleNamespace(
@@ -144,4 +145,24 @@ class GitSourceTests(SimpleTestCase):
             self.settings(GIT_SOURCE_ROOT=directory, GIT_WORKSPACE_CHECKOUTS=True, GIT_PROJECT_ROOT_HTTP_PROTECTED=False),
             patch("hosting.services.git_source.Path.home", return_value=Path("/home/sc4agha6919")),
         ):
-            self.assertEqual(sync_git_source(project), {"revision": "", "error": "unavailable"})
+            self.assertEqual(sync_git_source(project), {"revision": "", "error": "workspace_protection"})
+
+    def test_failed_workspace_move_keeps_the_existing_checkout_and_revision(self):
+        project = SimpleNamespace(
+            git_url="https://github.com/example/project", git_branch="main",
+            owner_id=7, slug="example-project",
+        )
+        with TemporaryDirectory() as directory, self.settings(
+            GIT_SOURCE_ROOT=Path(directory) / "state",
+            LOCAL_WORKSPACE_ROOT=str(Path(directory) / "workspace"),
+            GIT_WORKSPACE_CHECKOUTS=True,
+        ):
+            state_dir = checkout_directory(project)
+            checkout = state_dir / "checkout"
+            (checkout / ".git").mkdir(parents=True)
+            revision = "a" * 40
+            (state_dir / "state.json").write_text(f'{{"revision": "{revision}", "error": ""}}')
+            for code, expected in ((errno.EXDEV, "storage_filesystem"), (errno.EACCES, "storage_permissions")):
+                with patch.object(Path, "rename", side_effect=OSError(code, "Cannot move checkout")):
+                    self.assertEqual(sync_git_source(project), {"revision": revision, "error": expected})
+                self.assertEqual(git_sync_report(project)["checkout"], str(checkout))

@@ -406,6 +406,12 @@
   "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
   "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
   "workspace.gitSyncError.unavailable": "مخزن مصادر Git غير متاح. اتصل بمسؤول المنصة.",
+  "workspace.gitSyncError.workspace_protection": "على مسؤول الاستضافة منع وصول الويب العام إلى مجلد المشروع قبل استنساخ المستودع فيه.",
+  "workspace.gitSyncError.workspace_missing": "لم يُضبط مجلد مساحة عمل محلي لـ Git على خادم Django.",
+  "workspace.gitSyncError.storage_path": "يجب حفظ بيانات Git خارج جذر الويب.",
+  "workspace.gitSyncError.storage_permissions": "لا يمكن لخادم Django الكتابة في مساحة عمل Git أو مجلد بياناته.",
+  "workspace.gitSyncError.storage_filesystem": "يجب أن يكون مجلد بيانات Git ومساحة عمل المشروع على نظام الملفات نفسه.",
+  "workspace.gitSyncError.git_start_failed": "تعذّر تشغيل Git على خادم Django. تحقّق من تثبيته ومجلد العمل.",
   "workspace.gitSyncError.unsupported": "استخدم مستودع GitHub عامًا وفرعًا صالحًا.",
   "workspace.gitSyncError.busy": "المزامنة جارية بالفعل. انتظر ثم حاول مرة أخرى."
 }

@@ -328,6 +328,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
 - `GIT_SOURCE_ROOT` sets private Git state, lock, and default checkout storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
 - `GIT_WORKSPACE_CHECKOUTS` uses the project folder itself when enabled. Locally, configure `LOCAL_WORKSPACE_ROOT` to use this mode. Keep the workspace and state on the same filesystem for atomic checkout placement. On cPanel, set `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` only after protecting the full checkout at the server level.
+- Git source sync reports distinct errors for missing workspace protection, missing workspace configuration, an invalid state path, write permissions, different filesystems and failure to start Git. Filesystem failures during relocation preserve the last synced revision when the existing checkout remains available.
 - `PLATFORM_DOMAIN` opts into default project subdomains and must be present on the configured cPanel account. Use a distinct registered domain from the dashboard and API for user-controlled sites.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
@@ -376,6 +377,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Git storage diagnostics, translations, guide, snapshot | Report why Git could not use project storage and retain existing checkout status after a failed relocation. | Django system checks and all 66 tests passed, including protection, permissions and cross-filesystem cases. Frontend lint and unit tests passed. |
 | 2026-12-13 | Git checkout placement, cPanel settings, project demo, guides, snapshot | Clone directly into the existing project folder, support safe relocation of old checkouts, and require full project-root HTTP protection on cPanel. | Django system checks and all 65 tests passed. Git fixture covered relocation, local edits, conflicting files, repository identity and fast-forward pull. Frontend lint, unit tests and the project browser check passed. |
 | 2026-12-13 | Default project domains, wizard demo, guides, snapshot | Map new default project domains directly to their project directory and document the public-root layout. | Django system checks and all 64 tests passed. Frontend lint and the project browser check passed. The browser confirmed the hosting and domain paths match. |
 | 2026-12-13 | Project domain API, cPanel mapping, project wizard, guides, snapshot | Added optional default subdomain selection with a published document root and retry for incomplete provider setup. | Django checks and all 64 tests passed, with targeted coverage for cPanel mapping, conflicting roots and owner-scoped retry. No migration was needed. Frontend lint, typecheck, unit tests, both project browser scenarios and the cPanel build passed. |
@@ -385,7 +387,6 @@ npm --prefix frontend run build
 | 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 | 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
 | 2026-12-13 | Locale rules, cPanel test origin, browser test, guides, snapshot | Replaced absolute middleware rewrites and redirects with relative Next.js rules so cPanel listener ports stay internal. Documented building wecima.blog with the api.wecima.blog proxy destination. | ESLint, frontend unit tests, all five Playwright tests and WASM cPanel build passed. Local reverse-proxy checks passed in four locales, preserved queries and cookies, and reached live Django health and auth options. Public frontend redeployment remains pending. |
-| 2026-12-13 | cPanel frontend build, Tailwind PostCSS, demo boundary, guides, snapshot | Added a Webpack cPanel build that packages standalone Next.js output and static assets when native SWC is unavailable. | WASM-only Webpack and standard Turbopack builds passed. The standalone entrypoint served the Arabic RTL page, compiled Tailwind CSS and a WOFF2 font. ESLint, contract typecheck and frontend tests passed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -768,6 +769,8 @@ Before enabling this on cPanel, have the hosting administrator block HTTP access
 Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file in a project root is inaccessible over HTTP. Then set `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` on cPanel and restart Django. Serving a site from this arrangement requires a server configuration that exposes only the application's public files.
 
 Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem. On the next **Pull changes**, Fireploy can move an existing private checkout into an empty project folder or move a sole checkout from the previous `source/<source-version>/` layout into the project root. The move preserves local edits. A destination with unrelated files or multiple old checkouts reports a conflict and preserves the files.
+
+If sync reports a storage error, check the specific message on the project overview. The Django process needs Git on its `PATH` and write access to the project workspace and the private `GIT_SOURCE_ROOT` outside the web root. On cPanel, enabling workspace checkouts without confirming server-level protection blocks the clone. After configuring protection and setting `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` in the running Django application's environment, restart Django and retry the sync.
 
 ### Default project domains
 
@@ -3328,8 +3331,10 @@ FILE: backend/hosting/services/git_source.py
 ```python
 """Manage private, source-only checkouts of public GitHub repositories."""
 
+import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -3340,6 +3345,8 @@ from django.conf import settings
 from filelock import FileLock, Timeout
 
 from .workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
+
+logger = logging.getLogger(__name__)
 
 
 GITHUB_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})/?", re.ASCII | re.IGNORECASE)
@@ -3368,7 +3375,7 @@ def private_source_root():
     if settings.LOCAL_WORKSPACE_ROOT:
         public_dirs.append(Path(settings.LOCAL_WORKSPACE_ROOT).expanduser())
     if any(root.is_relative_to(path.resolve()) for path in public_dirs):
-        raise GitSyncError("unavailable")
+        raise GitSyncError("storage_path")
     return root
 
 
@@ -3386,12 +3393,12 @@ def _checkout_path(project, directory):
 
     if Path.home().resolve() == Path(CPANEL_HOME).resolve():
         if not settings.GIT_PROJECT_ROOT_HTTP_PROTECTED:
-            raise GitSyncError("unavailable")
+            raise GitSyncError("workspace_protection")
         root = Path(WORKSPACE_ROOT).resolve()
     elif settings.LOCAL_WORKSPACE_ROOT:
         root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
     else:
-        raise GitSyncError("unavailable")
+        raise GitSyncError("workspace_missing")
 
     checkout = root / str(int(project.owner_id)) / project.slug
     if checkout.resolve() != checkout:
@@ -3402,6 +3409,14 @@ def _checkout_path(project, directory):
 def _has_checkout(checkout):
     metadata = checkout / ".git"
     return not checkout.is_symlink() and not metadata.is_symlink() and metadata.is_dir()
+
+
+def _storage_error(error):
+    if error.errno == errno.EXDEV:
+        return "storage_filesystem"
+    if error.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+        return "storage_permissions"
+    return "unavailable"
 
 
 def _sync_state(directory, checkout):
@@ -3419,7 +3434,7 @@ def git_sync_state(project):
         directory = checkout_directory(project)
         return _sync_state(directory, _existing_checkout(project, directory))
     except (GitSyncError, OSError) as error:
-        return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+        return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else _storage_error(error)}
 
 
 def _existing_checkout(project, directory):
@@ -3492,8 +3507,10 @@ def _git(*args, cwd):
         ).stdout.strip()
     except subprocess.TimeoutExpired as exc:
         raise GitSyncError("timeout") from exc
+    except FileNotFoundError as exc:
+        raise GitSyncError("git_start_failed") from exc
     except OSError as exc:
-        raise GitSyncError("unavailable") from exc
+        raise GitSyncError(_storage_error(exc)) from exc
     except subprocess.CalledProcessError as exc:
         raise GitSyncError("failed") from exc
 
@@ -3547,8 +3564,10 @@ def sync_git_source(project):
                 if settings.GIT_WORKSPACE_CHECKOUTS:
                     _prepare_workspace(project, directory, checkout)
                 state = {"revision": _update_checkout(project, directory, checkout), "error": ""}
-            except GitSyncError as exc:
-                state["error"] = str(exc)
+            except (GitSyncError, OSError) as exc:
+                state["error"] = str(exc) if isinstance(exc, GitSyncError) else _storage_error(exc)
+                if isinstance(exc, OSError):
+                    logger.warning("Git workspace update failed for project %s: %s", project.slug, exc)
             temp = directory / "state.tmp"
             temp.write_text(json.dumps(state))
             temp.replace(directory / "state.json")
@@ -3557,8 +3576,9 @@ def sync_git_source(project):
         return {**git_sync_state(project), "error": "busy"}
     except GitSyncError as exc:
         return {"revision": "", "error": str(exc)}
-    except OSError:
-        return {"revision": "", "error": "unavailable"}
+    except OSError as exc:
+        logger.warning("Git state storage failed for project %s: %s", project.slug, exc)
+        return {**git_sync_state(project), "error": _storage_error(exc)}
 ```
 
 FILE: backend/hosting/services/project_domains.py
@@ -5026,6 +5046,7 @@ class AuthenticationTests(TestCase):
 
 FILE: backend/hosting/test_git_source.py
 ```python
+import errno
 from pathlib import Path
 import shutil
 import subprocess
@@ -5160,7 +5181,7 @@ class GitSourceTests(SimpleTestCase):
         with TemporaryDirectory() as directory, self.settings(
             GIT_SOURCE_ROOT=Path(directory) / "sources", LOCAL_WORKSPACE_ROOT=directory,
         ):
-            self.assertEqual(sync_git_source(project)["error"], "unavailable")
+            self.assertEqual(sync_git_source(project)["error"], "storage_path")
 
     def test_cpanel_root_checkout_requires_http_protection_setting(self):
         project = SimpleNamespace(
@@ -5172,7 +5193,27 @@ class GitSourceTests(SimpleTestCase):
             self.settings(GIT_SOURCE_ROOT=directory, GIT_WORKSPACE_CHECKOUTS=True, GIT_PROJECT_ROOT_HTTP_PROTECTED=False),
             patch("hosting.services.git_source.Path.home", return_value=Path("/home/sc4agha6919")),
         ):
-            self.assertEqual(sync_git_source(project), {"revision": "", "error": "unavailable"})
+            self.assertEqual(sync_git_source(project), {"revision": "", "error": "workspace_protection"})
+
+    def test_failed_workspace_move_keeps_the_existing_checkout_and_revision(self):
+        project = SimpleNamespace(
+            git_url="https://github.com/example/project", git_branch="main",
+            owner_id=7, slug="example-project",
+        )
+        with TemporaryDirectory() as directory, self.settings(
+            GIT_SOURCE_ROOT=Path(directory) / "state",
+            LOCAL_WORKSPACE_ROOT=str(Path(directory) / "workspace"),
+            GIT_WORKSPACE_CHECKOUTS=True,
+        ):
+            state_dir = checkout_directory(project)
+            checkout = state_dir / "checkout"
+            (checkout / ".git").mkdir(parents=True)
+            revision = "a" * 40
+            (state_dir / "state.json").write_text(f'{{"revision": "{revision}", "error": ""}}')
+            for code, expected in ((errno.EXDEV, "storage_filesystem"), (errno.EACCES, "storage_permissions")):
+                with patch.object(Path, "rename", side_effect=OSError(code, "Cannot move checkout")):
+                    self.assertEqual(sync_git_source(project), {"revision": revision, "error": expected})
+                self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
 ```
 
 FILE: backend/hosting/test_management.py
@@ -12318,6 +12359,12 @@ FILE: frontend/messages/ar.json
   "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
   "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
   "workspace.gitSyncError.unavailable": "مخزن مصادر Git غير متاح. اتصل بمسؤول المنصة.",
+  "workspace.gitSyncError.workspace_protection": "على مسؤول الاستضافة منع وصول الويب العام إلى مجلد المشروع قبل استنساخ المستودع فيه.",
+  "workspace.gitSyncError.workspace_missing": "لم يُضبط مجلد مساحة عمل محلي لـ Git على خادم Django.",
+  "workspace.gitSyncError.storage_path": "يجب حفظ بيانات Git خارج جذر الويب.",
+  "workspace.gitSyncError.storage_permissions": "لا يمكن لخادم Django الكتابة في مساحة عمل Git أو مجلد بياناته.",
+  "workspace.gitSyncError.storage_filesystem": "يجب أن يكون مجلد بيانات Git ومساحة عمل المشروع على نظام الملفات نفسه.",
+  "workspace.gitSyncError.git_start_failed": "تعذّر تشغيل Git على خادم Django. تحقّق من تثبيته ومجلد العمل.",
   "workspace.gitSyncError.unsupported": "استخدم مستودع GitHub عامًا وفرعًا صالحًا.",
   "workspace.gitSyncError.busy": "المزامنة جارية بالفعل. انتظر ثم حاول مرة أخرى."
 }
@@ -12733,6 +12780,12 @@ FILE: frontend/messages/en.json
   "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
   "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",
   "workspace.gitSyncError.unavailable": "Git source storage is unavailable. Contact the platform administrator.",
+  "workspace.gitSyncError.workspace_protection": "The hosting administrator must protect the project folder from public web access before Git can clone here.",
+  "workspace.gitSyncError.workspace_missing": "The Django server has no local workspace folder configured for Git.",
+  "workspace.gitSyncError.storage_path": "Git state must be stored outside the web root.",
+  "workspace.gitSyncError.storage_permissions": "The Django server cannot write to the Git workspace or state folder.",
+  "workspace.gitSyncError.storage_filesystem": "The Git state folder and project workspace must be on the same filesystem.",
+  "workspace.gitSyncError.git_start_failed": "The Django server could not start Git. Check its installation and working directory.",
   "workspace.gitSyncError.unsupported": "Use a public GitHub repository and a valid branch.",
   "workspace.gitSyncError.busy": "A sync is already running. Wait and try again."
 }
@@ -13148,6 +13201,12 @@ FILE: frontend/messages/es.json
   "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
   "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",
   "workspace.gitSyncError.unavailable": "El almacenamiento de Git no está disponible. Contacta con la administración de la plataforma.",
+  "workspace.gitSyncError.workspace_protection": "El administrador del alojamiento debe bloquear el acceso web público a la carpeta del proyecto antes de clonar el repositorio.",
+  "workspace.gitSyncError.workspace_missing": "El servidor de Django no tiene configurada una carpeta local de trabajo para Git.",
+  "workspace.gitSyncError.storage_path": "Los datos de Git deben guardarse fuera de la raíz web.",
+  "workspace.gitSyncError.storage_permissions": "El servidor de Django no puede escribir en la carpeta de trabajo o de datos de Git.",
+  "workspace.gitSyncError.storage_filesystem": "La carpeta de datos de Git y la carpeta del proyecto deben estar en el mismo sistema de archivos.",
+  "workspace.gitSyncError.git_start_failed": "El servidor de Django no pudo iniciar Git. Comprueba la instalación y el directorio de trabajo.",
   "workspace.gitSyncError.unsupported": "Usa un repositorio público de GitHub y una rama válida.",
   "workspace.gitSyncError.busy": "Ya hay una sincronización en curso. Espera y vuelve a intentarlo."
 }
@@ -13563,6 +13622,12 @@ FILE: frontend/messages/fr.json
   "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
   "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",
   "workspace.gitSyncError.unavailable": "Le stockage Git est indisponible. Contactez l’administration de la plateforme.",
+  "workspace.gitSyncError.workspace_protection": "L’administrateur de l’hébergement doit bloquer l’accès web public au dossier du projet avant d’y cloner le dépôt.",
+  "workspace.gitSyncError.workspace_missing": "Aucun dossier de travail local pour Git n’est configuré sur le serveur Django.",
+  "workspace.gitSyncError.storage_path": "Les données Git doivent être stockées en dehors de la racine web.",
+  "workspace.gitSyncError.storage_permissions": "Le serveur Django ne peut pas écrire dans le dossier de travail ou de données Git.",
+  "workspace.gitSyncError.storage_filesystem": "Le dossier de données Git et le dossier du projet doivent être sur le même système de fichiers.",
+  "workspace.gitSyncError.git_start_failed": "Le serveur Django n’a pas pu démarrer Git. Vérifiez son installation et le répertoire de travail.",
   "workspace.gitSyncError.unsupported": "Utilisez un dépôt GitHub public et une branche valide.",
   "workspace.gitSyncError.busy": "Une synchronisation est déjà en cours. Patientez puis réessayez."
 }
