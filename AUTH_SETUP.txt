@@ -204,6 +204,10 @@ Every mutation requires CSRF protection, including login and logout. The
 frontend obtains a current token from /api/auth/options before each mutation.
 An unauthenticated session response is normally HTTP 401 and can include pending
 flows (for example email verification); it is not always a failed submission.
+An already signed-in browser receives HTTP 409 on a repeat login. The login and
+registration pages open the dashboard when the session endpoint confirms the
+browser is signed in. The forms recheck the session after a conflict to handle
+a sign-in completed in another tab.
 An anonymous request to the DRF profile or an item write returns HTTP 403.
 GET /api/items/ and GET /api/health/ remain public; sample items are shared demo
 data, so signed-in users can edit them. Add ownership rules for private data.

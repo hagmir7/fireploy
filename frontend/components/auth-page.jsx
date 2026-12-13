@@ -31,6 +31,17 @@ function AuthForm({ mode }) {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (!social) return;
+    const controller = new AbortController();
+    authRequest("auth/session", { signal: controller.signal }).then((session) => {
+      if (!controller.signal.aborted && session.meta?.is_authenticated) {
+        router.replace(href("/dashboard"));
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [social, router, href]);
+
   async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -51,7 +62,11 @@ function AuthForm({ mode }) {
       if (mode === "reset-password") { path = "auth/password/reset"; data = { key, password }; }
       if (mode === "verify-email") { path = "auth/email/verify"; data = { key }; }
       if (mode === "complete-signup") { path = "auth/provider/signup"; data = { email }; }
-      const result = await authRequest(path, { method: "POST", data });
+      let result = await authRequest(path, { method: "POST", data });
+      if (social && result.status === 409 && !result.meta?.is_authenticated) {
+        const session = await authRequest("auth/session");
+        if (session.meta?.is_authenticated) result = session;
+      }
       if (result.meta?.is_authenticated) {
         router.replace(href("/dashboard"));
         return;

@@ -259,6 +259,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ```
 
 - An allauth HTTP 401 response may describe a successful transition into a pending flow, such as email verification, or a logged-out session. Inspect `meta.is_authenticated`, `data.flows`, and errors rather than assuming every 401 is a failed submission.
+- On sign-in and registration pages, send users with a confirmed session to the localized dashboard. After an HTTP 409 from either form, recheck the session because the browser may have signed in since the page loaded.
 - Anonymous access to protected DRF profile/item writes returns HTTP 403 with the current session-auth setup.
 
 ## Frontend and proxy conventions
@@ -372,6 +373,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
 | 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
 | 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 | 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
@@ -381,7 +383,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Django database settings, MySQL driver, environment example, guides, snapshot | Added environment-based selection for an existing MySQL database, optional CA verification and a pinned mysqlclient dependency. SQLite remains the local default. | All 61 backend tests passed on SQLite. Django system checks and migration consistency passed. Installed and imported mysqlclient 2.3.2 and verified MySQL backend options, TLS parameters and configuration errors without a server connection. |
 | 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
 | 2026-12-13 | Staff catalog, project workspace, API serializers, auth form, four languages, guides, snapshot | Added staff dashboard catalog management and a Projects screen for template-based ZIP and Git project creation. Preserved device-local drafts and used POST for the auth form fallback. | ESLint, frontend test suite, Next.js production build, Django system and migration checks, and all 60 backend tests passed. Chromium with an isolated Django database verified catalog create/edit, denied member catalog writes, ZIP/Git project creation, drafts, mobile and Arabic RTL. |
-| 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -592,6 +593,10 @@ Every mutation requires CSRF protection, including login and logout. The
 frontend obtains a current token from /api/auth/options before each mutation.
 An unauthenticated session response is normally HTTP 401 and can include pending
 flows (for example email verification); it is not always a failed submission.
+An already signed-in browser receives HTTP 409 on a repeat login. The login and
+registration pages open the dashboard when the session endpoint confirms the
+browser is signed in. The forms recheck the session after a conflict to handle
+a sign-in completed in another tab.
 An anonymous request to the DRF profile or an item write returns HTTP 403.
 GET /api/items/ and GET /api/health/ remain public; sample items are shared demo
 data, so signed-in users can edit them. Add ownership rules for private data.
@@ -7503,6 +7508,17 @@ function AuthForm({ mode }) {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (!social) return;
+    const controller = new AbortController();
+    authRequest("auth/session", { signal: controller.signal }).then((session) => {
+      if (!controller.signal.aborted && session.meta?.is_authenticated) {
+        router.replace(href("/dashboard"));
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [social, router, href]);
+
   async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -7523,7 +7539,11 @@ function AuthForm({ mode }) {
       if (mode === "reset-password") { path = "auth/password/reset"; data = { key, password }; }
       if (mode === "verify-email") { path = "auth/email/verify"; data = { key }; }
       if (mode === "complete-signup") { path = "auth/provider/signup"; data = { email }; }
-      const result = await authRequest(path, { method: "POST", data });
+      let result = await authRequest(path, { method: "POST", data });
+      if (social && result.status === 409 && !result.meta?.is_authenticated) {
+        const session = await authRequest("auth/session");
+        if (session.meta?.is_authenticated) result = session;
+      }
       if (result.meta?.is_authenticated) {
         router.replace(href("/dashboard"));
         return;
