@@ -194,7 +194,7 @@ This section describes the accumulated implementation, independently of the roll
 | Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and a separate device-local drafts screen. Staff additionally manage the catalog and shared cPanel resources. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
-| GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Project details and sync responses can include the existing checkout path, displayed separately from the hosting directory in the overview. Git is required on the Django host. Store checkout data under `GIT_SOURCE_ROOT` outside public paths and keep source sync separate from publishing. |
+| GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Project details and sync responses can include the existing checkout path, displayed separately from the hosting directory in the overview. Git is required on the Django host. With `GIT_WORKSPACE_CHECKOUTS=True`, checkouts live under `<workspace>/<user-id>/<project-slug>/source/<source-version>/` and existing checkouts move there on their next sync. Keep workspace sources inaccessible over HTTP and keep sync separate from publishing. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
@@ -325,7 +325,8 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ## Environment files and generated files
 
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
-- `GIT_SOURCE_ROOT` sets private source storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
+- `GIT_SOURCE_ROOT` sets private Git state, lock, and default checkout storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
+- `GIT_WORKSPACE_CHECKOUTS` defaults to false. Enable it on cPanel only after blocking access to workspace source directories in the server configuration. Locally, configure `LOCAL_WORKSPACE_ROOT` to use this mode. Both paths must live on the same filesystem for atomic checkout placement.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
@@ -373,6 +374,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Git storage, environment example, guides, snapshot | Support protected Git checkouts under each project’s workspace and move existing checkouts there at their next sync. | Django checks and all 63 tests passed. The Git fixture verified relocation with local edits, fast-forward pull, fresh workspace cloning, and symlink rejection. |
 | 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
 | 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
 | 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
@@ -382,7 +384,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Backend requirements, setup guides, snapshot | Consolidated mysqlclient 2.3.2 into the standard backend requirements file and documented Linux build prerequisites. | Requirements dry run, pip dependency consistency, mysqlclient import and Django system checks passed. |
 | 2026-12-13 | Django database settings, MySQL driver, environment example, guides, snapshot | Added environment-based selection for an existing MySQL database, optional CA verification and a pinned mysqlclient dependency. SQLite remains the local default. | All 61 backend tests passed on SQLite. Django system checks and migration consistency passed. Installed and imported mysqlclient 2.3.2 and verified MySQL backend options, TLS parameters and configuration errors without a server connection. |
 | 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
-| 2026-12-13 | Staff catalog, project workspace, API serializers, auth form, four languages, guides, snapshot | Added staff dashboard catalog management and a Projects screen for template-based ZIP and Git project creation. Preserved device-local drafts and used POST for the auth form fallback. | ESLint, frontend test suite, Next.js production build, Django system and migration checks, and all 60 backend tests passed. Chromium with an isolated Django database verified catalog create/edit, denied member catalog writes, ZIP/Git project creation, drafts, mobile and Arabic RTL. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -695,7 +696,7 @@ FILE: BACKEND_GAPS.md
 | Deployment execution | `POST /api/deployments/` saves a pending record and its settings snapshot. The API has no active background worker to run it or update its logs. | The frontend queues the record and polls. The MSW demo simulates execution and provides sample logs. |
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
-| Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
+| Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
 
 ## Assumptions
 
@@ -745,7 +746,25 @@ Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` th
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
 
-Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
+Django needs Git on its `PATH`. By default, checkouts, sync state, and locks live under `GIT_SOURCE_ROOT` (`~/.fireploy-git`), outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
+
+#### Store Git checkouts in project workspaces
+
+On cPanel the workspace path is `/home/sc4agha6919/www/users/<user-id>/<project-slug>/source/<source-version>/`. On a local Django host, set `LOCAL_WORKSPACE_ROOT` to the directory that contains the user-ID folders.
+
+Before enabling this on cPanel, have the hosting administrator block HTTP access to each project’s `source` tree in the server configuration and ignore all repository `.htaccess` files there. For example, where `www` resolves to `public_html`, an Apache rule for the physical path is:
+
+```apache
+<Directory "/home/sc4agha6919/public_html/users/*/*/source">
+    AllowOverride None
+    AllowOverrideList None
+    Require all denied
+</Directory>
+```
+
+Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file under a project's `source` directory is inaccessible over HTTP before enabling the setting. Keep that directory out of site document roots.
+
+Set `GIT_WORKSPACE_CHECKOUTS=True` in Django’s `backend/.env`, then restart Django. Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem so Git checkouts can move atomically. Subsequent syncs use the workspace path. For existing projects, **Pull changes** moves the checkout on its next sync, including any local edits. Sync state and locks stay under `GIT_SOURCE_ROOT`.
 
 ### Django application database
 
@@ -1346,7 +1365,11 @@ Projects: choose a configured template and upload a ZIP up to 100 MB or enter
 an HTTPS public GitHub repository and branch. Git projects attempt to clone
 when created. Open the project Overview to clone an existing project or pull
 changes. The Django host needs Git and a writable private GIT_SOURCE_ROOT
-(default ~/.fireploy-git).
+(default ~/.fireploy-git). GIT_WORKSPACE_CHECKOUTS=True stores checkouts in
+www/users/<user-id>/<project-slug>/source/<source-version>/ on cPanel or under
+LOCAL_WORKSPACE_ROOT locally. Source directories must be blocked in the web
+server configuration before enabling this on cPanel. See README.md for the
+server rule and how existing checkouts move on the next sync.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -1487,8 +1510,11 @@ CPANEL_USERNAME=
 CPANEL_PASSWORD=
 # Optional local copy for development. The Django process must be able to write here.
 LOCAL_WORKSPACE_ROOT=
-# Private Git checkouts. Leave blank to use ~/.fireploy-git outside the web root.
+# Git state and default private checkout root. Leave blank to use ~/.fireploy-git.
 GIT_SOURCE_ROOT=
+# Move checkouts into the project workspace after blocking HTTP access to source directories.
+# See README.md before enabling this on cPanel.
+GIT_WORKSPACE_CHECKOUTS=False
 ```
 
 FILE: backend/hosting/__init__.py
@@ -3274,7 +3300,7 @@ from tempfile import TemporaryDirectory
 from django.conf import settings
 from filelock import FileLock, Timeout
 
-from .workspace import SLUG_RE
+from .workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
 
 
 GITHUB_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})/?", re.ASCII | re.IGNORECASE)
@@ -3299,6 +3325,7 @@ def github_url(value):
 def private_source_root():
     root = Path(settings.GIT_SOURCE_ROOT).expanduser().resolve()
     public_dirs = [Path.home() / path for path in ("www", "public_html")]
+    public_dirs.append(Path(WORKSPACE_ROOT))
     if settings.LOCAL_WORKSPACE_ROOT:
         public_dirs.append(Path(settings.LOCAL_WORKSPACE_ROOT).expanduser())
     if any(root.is_relative_to(path.resolve()) for path in public_dirs):
@@ -3314,21 +3341,52 @@ def checkout_directory(project):
     return private_source_root() / str(project.owner_id) / project.slug / version
 
 
-def _sync_state(directory):
+def _checkout_path(project, directory):
+    if not settings.GIT_WORKSPACE_CHECKOUTS:
+        return directory / "checkout"
+
+    if Path.home().resolve() == Path(CPANEL_HOME).resolve():
+        root = Path(WORKSPACE_ROOT).resolve()
+    elif settings.LOCAL_WORKSPACE_ROOT:
+        root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
+    else:
+        raise GitSyncError("unavailable")
+
+    parent = root / str(int(project.owner_id)) / project.slug / "source"
+    if parent.resolve() != parent:
+        raise GitSyncError("conflict")
+    return parent / directory.name
+
+
+def _has_checkout(checkout):
+    metadata = checkout / ".git"
+    return not checkout.is_symlink() and not metadata.is_symlink() and metadata.is_dir()
+
+
+def _sync_state(directory, checkout):
     try:
         state = json.loads((directory / "state.json").read_text())
     except (OSError, ValueError):
         return {"revision": "", "error": ""}
-    if not (directory / "checkout" / ".git").is_dir():
+    if not _has_checkout(checkout):
         state["revision"] = ""
     return state
 
 
 def git_sync_state(project):
     try:
-        return _sync_state(checkout_directory(project))
+        directory = checkout_directory(project)
+        return _sync_state(directory, _existing_checkout(project, directory))
     except (GitSyncError, OSError) as error:
         return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+
+
+def _existing_checkout(project, directory):
+    checkout = _checkout_path(project, directory)
+    legacy = directory / "checkout"
+    if settings.GIT_WORKSPACE_CHECKOUTS and not checkout.exists() and not checkout.is_symlink():
+        return legacy
+    return checkout
 
 
 def git_sync_report(project, state=None):
@@ -3338,8 +3396,8 @@ def git_sync_report(project, state=None):
         return state
 
     try:
-        checkout = checkout_directory(project) / "checkout"
-        if checkout.is_symlink() or not (checkout / ".git").is_dir():
+        checkout = _existing_checkout(project, checkout_directory(project))
+        if not _has_checkout(checkout):
             return state
         home = Path.home().resolve()
     except (GitSyncError, OSError):
@@ -3372,8 +3430,7 @@ def _git(*args, cwd):
         raise GitSyncError("failed") from exc
 
 
-def _update_checkout(project, directory):
-    checkout = directory / "checkout"
+def _update_checkout(project, directory, checkout):
     url = github_url(project.git_url)
     if checkout.is_symlink():
         raise GitSyncError("conflict")
@@ -3386,8 +3443,7 @@ def _update_checkout(project, directory):
             source.rename(checkout)
             return revision
 
-    metadata = checkout / ".git"
-    if metadata.is_symlink() or not metadata.is_dir():
+    if not _has_checkout(checkout):
         raise GitSyncError("conflict")
     if (
         _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
@@ -3412,12 +3468,18 @@ def _update_checkout(project, directory):
 def sync_git_source(project):
     try:
         directory = checkout_directory(project)
+        checkout = _checkout_path(project, directory)
         private_source_root().mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with FileLock(directory / "sync.lock", timeout=0):
-            state = _sync_state(directory)
+            legacy = directory / "checkout"
+            if checkout != legacy and not checkout.exists() and not checkout.is_symlink():
+                checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if _has_checkout(legacy):
+                    legacy.rename(checkout)
+            state = _sync_state(directory, checkout)
             try:
-                state = {"revision": _update_checkout(project, directory), "error": ""}
+                state = {"revision": _update_checkout(project, directory, checkout), "error": ""}
             except GitSyncError as exc:
                 state["error"] = str(exc)
             temp = directory / "state.tmp"
@@ -4889,6 +4951,33 @@ class GitSourceTests(SimpleTestCase):
                 self.assertFalse((checkout_directory(project) / "checkout").exists())
                 fixture_git(origin, "branch", "unknown")
                 self.assertEqual(sync_git_source(project), {"revision": updated, "error": ""})
+
+                project.git_branch = "main"
+                with self.settings(GIT_WORKSPACE_CHECKOUTS=True):
+                    self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
+                    destination = root / "public" / "7" / project.slug / "source" / checkout.parent.name
+                    self.assertEqual(sync_git_source(project), {"revision": updated, "error": "conflict"})
+                    self.assertFalse(checkout.exists())
+                    self.assertEqual((destination / "README.md").read_text(), "local edit")
+                    self.assertEqual(git_sync_report(project)["checkout"], str(destination))
+
+                    fixture_git(destination, "restore", "README.md")
+                    (origin / "README.md").write_text("third")
+                    fixture_git(origin, "commit", "-am", "Third commit")
+                    latest = fixture_git(origin, "rev-parse", "HEAD")
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
+                    self.assertEqual((destination / "README.md").read_text(), "third")
+
+                    project.slug = "new-project"
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
+                    new_checkout = root / "public" / "7" / project.slug / "source" / destination.name
+                    self.assertEqual((new_checkout / "README.md").read_text(), "third")
+                    self.assertFalse((checkout_directory(project) / "checkout").exists())
+
+                    project.slug = "unsafe-project"
+                    redirected = root / "public" / "7" / project.slug
+                    redirected.symlink_to(root / "private", target_is_directory=True)
+                    self.assertEqual(sync_git_source(project)["error"], "conflict")
 
     def test_rejects_hosts_and_public_checkout_storage(self):
         project = SimpleNamespace(
@@ -6491,6 +6580,7 @@ CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
 CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
 LOCAL_WORKSPACE_ROOT = os.environ.get("LOCAL_WORKSPACE_ROOT", "").strip()
 GIT_SOURCE_ROOT = Path(os.environ.get("GIT_SOURCE_ROOT", "").strip() or Path.home() / ".fireploy-git")
+GIT_WORKSPACE_CHECKOUTS = os.environ.get("GIT_WORKSPACE_CHECKOUTS", "").strip().lower() in {"true", "1", "yes"}
 
 MAX_DOMAINS_PER_USER = 5
 

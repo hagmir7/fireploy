@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from django.conf import settings
 from filelock import FileLock, Timeout
 
-from .workspace import SLUG_RE
+from .workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
 
 
 GITHUB_REPOSITORY = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})/?", re.ASCII | re.IGNORECASE)
@@ -36,6 +36,7 @@ def github_url(value):
 def private_source_root():
     root = Path(settings.GIT_SOURCE_ROOT).expanduser().resolve()
     public_dirs = [Path.home() / path for path in ("www", "public_html")]
+    public_dirs.append(Path(WORKSPACE_ROOT))
     if settings.LOCAL_WORKSPACE_ROOT:
         public_dirs.append(Path(settings.LOCAL_WORKSPACE_ROOT).expanduser())
     if any(root.is_relative_to(path.resolve()) for path in public_dirs):
@@ -51,21 +52,52 @@ def checkout_directory(project):
     return private_source_root() / str(project.owner_id) / project.slug / version
 
 
-def _sync_state(directory):
+def _checkout_path(project, directory):
+    if not settings.GIT_WORKSPACE_CHECKOUTS:
+        return directory / "checkout"
+
+    if Path.home().resolve() == Path(CPANEL_HOME).resolve():
+        root = Path(WORKSPACE_ROOT).resolve()
+    elif settings.LOCAL_WORKSPACE_ROOT:
+        root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
+    else:
+        raise GitSyncError("unavailable")
+
+    parent = root / str(int(project.owner_id)) / project.slug / "source"
+    if parent.resolve() != parent:
+        raise GitSyncError("conflict")
+    return parent / directory.name
+
+
+def _has_checkout(checkout):
+    metadata = checkout / ".git"
+    return not checkout.is_symlink() and not metadata.is_symlink() and metadata.is_dir()
+
+
+def _sync_state(directory, checkout):
     try:
         state = json.loads((directory / "state.json").read_text())
     except (OSError, ValueError):
         return {"revision": "", "error": ""}
-    if not (directory / "checkout" / ".git").is_dir():
+    if not _has_checkout(checkout):
         state["revision"] = ""
     return state
 
 
 def git_sync_state(project):
     try:
-        return _sync_state(checkout_directory(project))
+        directory = checkout_directory(project)
+        return _sync_state(directory, _existing_checkout(project, directory))
     except (GitSyncError, OSError) as error:
         return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+
+
+def _existing_checkout(project, directory):
+    checkout = _checkout_path(project, directory)
+    legacy = directory / "checkout"
+    if settings.GIT_WORKSPACE_CHECKOUTS and not checkout.exists() and not checkout.is_symlink():
+        return legacy
+    return checkout
 
 
 def git_sync_report(project, state=None):
@@ -75,8 +107,8 @@ def git_sync_report(project, state=None):
         return state
 
     try:
-        checkout = checkout_directory(project) / "checkout"
-        if checkout.is_symlink() or not (checkout / ".git").is_dir():
+        checkout = _existing_checkout(project, checkout_directory(project))
+        if not _has_checkout(checkout):
             return state
         home = Path.home().resolve()
     except (GitSyncError, OSError):
@@ -109,8 +141,7 @@ def _git(*args, cwd):
         raise GitSyncError("failed") from exc
 
 
-def _update_checkout(project, directory):
-    checkout = directory / "checkout"
+def _update_checkout(project, directory, checkout):
     url = github_url(project.git_url)
     if checkout.is_symlink():
         raise GitSyncError("conflict")
@@ -123,8 +154,7 @@ def _update_checkout(project, directory):
             source.rename(checkout)
             return revision
 
-    metadata = checkout / ".git"
-    if metadata.is_symlink() or not metadata.is_dir():
+    if not _has_checkout(checkout):
         raise GitSyncError("conflict")
     if (
         _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
@@ -149,12 +179,18 @@ def _update_checkout(project, directory):
 def sync_git_source(project):
     try:
         directory = checkout_directory(project)
+        checkout = _checkout_path(project, directory)
         private_source_root().mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with FileLock(directory / "sync.lock", timeout=0):
-            state = _sync_state(directory)
+            legacy = directory / "checkout"
+            if checkout != legacy and not checkout.exists() and not checkout.is_symlink():
+                checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if _has_checkout(legacy):
+                    legacy.rename(checkout)
+            state = _sync_state(directory, checkout)
             try:
-                state = {"revision": _update_checkout(project, directory), "error": ""}
+                state = {"revision": _update_checkout(project, directory, checkout), "error": ""}
             except GitSyncError as exc:
                 state["error"] = str(exc)
             temp = directory / "state.tmp"

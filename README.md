@@ -35,7 +35,25 @@ Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` th
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
 
-Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
+Django needs Git on its `PATH`. By default, checkouts, sync state, and locks live under `GIT_SOURCE_ROOT` (`~/.fireploy-git`), outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
+
+#### Store Git checkouts in project workspaces
+
+On cPanel the workspace path is `/home/sc4agha6919/www/users/<user-id>/<project-slug>/source/<source-version>/`. On a local Django host, set `LOCAL_WORKSPACE_ROOT` to the directory that contains the user-ID folders.
+
+Before enabling this on cPanel, have the hosting administrator block HTTP access to each project’s `source` tree in the server configuration and ignore all repository `.htaccess` files there. For example, where `www` resolves to `public_html`, an Apache rule for the physical path is:
+
+```apache
+<Directory "/home/sc4agha6919/public_html/users/*/*/source">
+    AllowOverride None
+    AllowOverrideList None
+    Require all denied
+</Directory>
+```
+
+Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file under a project's `source` directory is inaccessible over HTTP before enabling the setting. Keep that directory out of site document roots.
+
+Set `GIT_WORKSPACE_CHECKOUTS=True` in Django’s `backend/.env`, then restart Django. Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem so Git checkouts can move atomically. Subsequent syncs use the workspace path. For existing projects, **Pull changes** moves the checkout on its next sync, including any local edits. Sync state and locks stay under `GIT_SOURCE_ROOT`.
 
 ### Django application database
 

@@ -13,6 +13,7 @@ CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
 CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
 LOCAL_WORKSPACE_ROOT = os.environ.get("LOCAL_WORKSPACE_ROOT", "").strip()
 GIT_SOURCE_ROOT = Path(os.environ.get("GIT_SOURCE_ROOT", "").strip() or Path.home() / ".fireploy-git")
+GIT_WORKSPACE_CHECKOUTS = os.environ.get("GIT_WORKSPACE_CHECKOUTS", "").strip().lower() in {"true", "1", "yes"}
 
 MAX_DOMAINS_PER_USER = 5
 

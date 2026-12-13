@@ -69,6 +69,33 @@ class GitSourceTests(SimpleTestCase):
                 fixture_git(origin, "branch", "unknown")
                 self.assertEqual(sync_git_source(project), {"revision": updated, "error": ""})
 
+                project.git_branch = "main"
+                with self.settings(GIT_WORKSPACE_CHECKOUTS=True):
+                    self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
+                    destination = root / "public" / "7" / project.slug / "source" / checkout.parent.name
+                    self.assertEqual(sync_git_source(project), {"revision": updated, "error": "conflict"})
+                    self.assertFalse(checkout.exists())
+                    self.assertEqual((destination / "README.md").read_text(), "local edit")
+                    self.assertEqual(git_sync_report(project)["checkout"], str(destination))
+
+                    fixture_git(destination, "restore", "README.md")
+                    (origin / "README.md").write_text("third")
+                    fixture_git(origin, "commit", "-am", "Third commit")
+                    latest = fixture_git(origin, "rev-parse", "HEAD")
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
+                    self.assertEqual((destination / "README.md").read_text(), "third")
+
+                    project.slug = "new-project"
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
+                    new_checkout = root / "public" / "7" / project.slug / "source" / destination.name
+                    self.assertEqual((new_checkout / "README.md").read_text(), "third")
+                    self.assertFalse((checkout_directory(project) / "checkout").exists())
+
+                    project.slug = "unsafe-project"
+                    redirected = root / "public" / "7" / project.slug
+                    redirected.symlink_to(root / "private", target_is_directory=True)
+                    self.assertEqual(sync_git_source(project)["error"], "conflict")
+
     def test_rejects_hosts_and_public_checkout_storage(self):
         project = SimpleNamespace(
             git_url="https://not-github.example/project/repo", git_branch="main",
