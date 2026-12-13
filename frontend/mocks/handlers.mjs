@@ -85,8 +85,8 @@ export function createDemoHandlers({ staff = false } = {}) {
   }
   function deploymentRow(row) {
     const age = Date.now() - Date.parse(row.date);
-    const status = age < 3000 ? "pending" : age < 6500 ? "running" : "success";
-    const logs = status === "pending" ? "" : status === "running" ? "\x1b[36mPreparing workspace\x1b[0m\n" : "Preparing workspace\nDeployment complete";
+    const status = age < 3500 ? "running" : "success";
+    const logs = status === "running" ? "\x1b[36mPreparing workspace\x1b[0m\n" : "Preparing workspace\nDeployment complete";
     return { ...row, status, logs, source_ref: status === "success" ? "ad37e580fad24a32" : "" };
   }
 

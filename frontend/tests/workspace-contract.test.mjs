@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  apiFeedback, deploymentDelay, deploymentPending, plainLogs, relativeDnsName, validateDns, validGitUrl, validRedirect,
+  apiFeedback, deploymentDelay, plainLogs, relativeDnsName, validateDns, validGitUrl, validRedirect,
 } from "../lib/workspace-contract.mjs";
 
 test("normalises DNS names for display while retaining outside-zone names", () => {
@@ -32,14 +32,11 @@ test("normalises API errors into field and form messages", () => {
     { fields: { "deploy_config.document_root": "Relative path required." }, message: "" });
 });
 
-test("polling backs off to ten seconds and stops on terminal statuses", () => {
+test("polling backs off to ten seconds", () => {
   assert.equal(deploymentDelay(0), 3000);
   assert.equal(deploymentDelay(3), 3000);
   assert.equal(deploymentDelay(5), 5000);
   assert.equal(deploymentDelay(100), 10000);
-  assert.equal(deploymentPending("running"), true);
-  assert.equal(deploymentPending("success"), false);
-  assert.equal(deploymentPending("failed"), false);
 });
 
 test("log output is plain text and source URLs reject credentials", () => {

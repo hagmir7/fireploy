@@ -35,6 +35,7 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Demo project" })).toBeVisible();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[0-9a-f-]{36}\/deployments$/);
   await page.getByRole("button", { name: "Deploy now" }).click();
+  await expect(page.getByRole("button", { name: /Running/ })).toBeVisible();
   const logs = page.getByLabel("Deployment logs");
   await expect(logs).toContainText("Preparing workspace", { timeout: 20_000 });
   await expect(logs).toContainText("Deployment complete", { timeout: 20_000 });

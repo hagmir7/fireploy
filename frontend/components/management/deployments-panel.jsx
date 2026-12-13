@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/locale-provider";
 import { hostingRequest, hostingError } from "@/lib/hosting-api";
-import { deploymentDelay, deploymentPending, itemRoute, plainLogs, queryRoute, routes } from "@/lib/workspace-contract.mjs";
+import { deploymentDelay, itemRoute, plainLogs, queryRoute, routes } from "@/lib/workspace-contract.mjs";
 import { usePolling } from "@/lib/workspace-polling";
 import { Feedback, ListState, useCollection, useOperation } from "./shared";
 import { CopyButton, StatusBadge } from "./workspace-controls";
@@ -62,7 +62,7 @@ export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
   const operation = useOperation(onBusy);
   const rows = updated ?? history.rows;
   const selected = rows.find(row => row.id === selectedId) || rows[0];
-  const active = rows.some(row => deploymentPending(row.status));
+  const active = rows.some(row => row.status === "running");
   usePolling(active, async signal => {
     try {
       const { body } = await hostingRequest(path, { signal });
@@ -70,7 +70,7 @@ export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
       const next = Array.isArray(body) ? body : body.results;
       setUpdated(next);
       setPollError("");
-      return next.some(row => deploymentPending(row.status));
+      return next.some(row => row.status === "running");
     } catch (error) {
       if (!signal.aborted) setPollError(hostingError(error, t));
     }
@@ -81,7 +81,7 @@ export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
       const { body } = await hostingRequest(routes.deployments, { method: "POST", data: { project } });
       setUpdated(current => [body, ...(current ?? history.rows).filter(row => row.id !== body.id)]);
       setSelectedId(body.id);
-      notice(t("contract.queued"));
+      if (body.status === "running") notice(t("contract.deployStarted"));
     });
   }
 

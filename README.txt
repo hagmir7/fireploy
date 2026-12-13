@@ -560,10 +560,10 @@ document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
 Keep private source and secrets out of public access. The project overview can
 retry setup or apply a changed template root. See README.md for Laravel
 template fields, Composer installation, and first-time environment setup.
-The run_deployments management command processes pending jobs using each
-deployment's saved template configuration. Set DEPLOY_TRUSTED_SOURCES in the
-worker environment to approve specific Git commits or ZIP digests, and schedule
-the worker on the hosting account. See README.md for the cPanel command.
+Deploy now starts a separate process immediately using the template configuration
+and displays its output during execution. Configure DEPLOY_TRUSTED_SOURCES in
+the Django application environment to approve specific Git commits or ZIP
+digests. See README.md for the direct deployment configuration.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.

@@ -95,7 +95,6 @@ export function apiFeedback(body) {
 /** @param {number} attempts */
 export const deploymentDelay = attempts => Math.min(10_000, 3_000 + Math.max(0, attempts - 3) * 1000);
 /** @param {string} status */
-export const deploymentPending = status => status === "pending" || status === "running";
 /** @param {string} value */
 export function plainLogs(value) {
   // Strip terminal escape sequences, including OSC hyperlinks and CSI color codes.

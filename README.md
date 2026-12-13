@@ -93,20 +93,13 @@ fi
 
 Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
 
-### Deployment worker
+### Direct deployments
 
-**Deploy now** queues a job with a frozen copy of the template configuration. The worker verifies the source, checks required files and the configured runtime, runs install, build and post-deploy commands in Bash in order, then checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL. The deployment log records progress and failures.
+**Deploy now** starts a separate process for that request using a frozen copy of the template configuration. The page polls that deployment while it runs. Command output appears as it becomes available. The process verifies the source and runtime, runs install, build and post-deploy commands in order, and checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL.
 
-Use this worker only for repositories, writable workspaces and staff-authored template commands you trust to run as the hosting account. In the worker environment, set `DEPLOY_TRUSTED_SOURCES` to a JSON object mapping each approved project UUID to the exact Git commit from `git rev-parse HEAD` or the uploaded ZIP's SHA-256 digest. Update the approval after reviewing a new revision. Git projects must already be cloned into their project workspace. For deployed ZIP projects the worker preserves `.env`, `cgi-bin` and the configured writable paths, and keeps the previous directory in private deployment storage. Apply cPanel project-root HTTP protection before running the worker.
+Set `DEPLOY_TRUSTED_SOURCES` in the Django application environment to a JSON object mapping the project UUID to its approved Git commit from `git rev-parse HEAD` or uploaded ZIP SHA-256 digest. Restart Django after changing this setting. Use direct deployments for repositories, writable workspaces and staff-authored commands you trust to execute as the hosting account.
 
-Run a pass from the deployed backend with its Python environment and the project's PHP, Composer or Node tools on `PATH`:
-
-```bash
-cd /home/sc4agha6919/public_html/fireploy/backend
-/home/sc4agha6919/virtualenv/public_html/fireploy/backend/3.11/bin/python manage.py run_deployments --limit 1
-```
-
-Schedule that command in cPanel Cron Jobs for automatic processing. Existing pending rows are picked up using their saved snapshots. Direct workspace builds on a shared cPanel account require operator trust. Untrusted tenant projects require an isolated execution and hosting environment.
+Git projects must already be cloned into their workspace. ZIP deployments preserve `.env`, `cgi-bin` and the configured writable paths and keep the previous directory in private deployment storage. On cPanel, protect the project root and ensure PHP, Composer or Node is on Django's `PATH`. Click **Deploy now** to supersede old pending jobs and start a fresh deployment.
 
 ### Django application database
 

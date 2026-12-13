@@ -7,13 +7,18 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import zipfile
+from datetime import timedelta
 from pathlib import Path, PurePosixPath
+from threading import Thread
 from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+from django.db import close_old_connections
+from django.utils import timezone
 from filelock import FileLock, Timeout
 
 from .models import Deployment, Domain, Project
@@ -25,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 STEP_TIMEOUT = 600
 MAX_LOG_CHARS = 200_000
+STARTUP_GRACE = timedelta(seconds=30)
 SAFE_ENV_KEYS = ("PATH", "SYSTEMROOT", "LANG", "LC_ALL")
 COMMAND_GROUPS = ("install_commands", "build_commands", "post_deploy_commands")
 
@@ -33,32 +39,52 @@ class DeployError(Exception):
     pass
 
 
+class DeploymentInProgress(Exception):
+    pass
+
+
 def _log(deployment, text):
-    deployment.logs = (deployment.logs + text.rstrip() + "\n")[-MAX_LOG_CHARS:]
+    existing = deployment.logs
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
+    deployment.logs = (existing + text.rstrip() + "\n")[-MAX_LOG_CHARS:]
     deployment.save(update_fields=["logs"])
 
 
 def _run(deployment, args, cwd, env, label):
     _log(deployment, f"Running {label}")
-    with tempfile.TemporaryFile() as output:
+    with tempfile.NamedTemporaryFile() as output, open(output.name, "rb") as reader:
         with subprocess.Popen(
             args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
         ) as process:
-            try:
-                code = process.wait(timeout=STEP_TIMEOUT)
-            except subprocess.TimeoutExpired as exc:
+            for _ in range(STEP_TIMEOUT):
+                try:
+                    code = process.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    _read_output(deployment, reader)
+            else:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-                raise DeployError(f"Timed out during {label}.") from exc
-            finally:
-                output.seek(max(0, output.tell() - 20_000))
-                result = output.read().decode(errors="replace").strip()
-                if result:
-                    _log(deployment, result)
+                _read_output(deployment, reader)
+                raise DeployError(f"Timed out during {label}.")
+            _read_output(deployment, reader)
+            reader.seek(max(0, reader.seek(0, os.SEEK_END) - 20_000))
+            result = reader.read().decode(errors="replace").strip()
     if code != 0:
         raise DeployError(f"{label} exited with status {code}.")
     return result
+
+
+def _read_output(deployment, reader):
+    position = reader.tell()
+    end = reader.seek(0, os.SEEK_END)
+    reader.seek(max(position, end - 20_000))
+    text = reader.read(20_000).decode(errors="replace")
+    if text:
+        deployment.logs = (deployment.logs + text)[-MAX_LOG_CHARS:]
+        deployment.save(update_fields=["logs"])
 
 
 def _workspace(project):
@@ -105,7 +131,7 @@ def _git_revision(root, approved):
     return approved
 
 
-def _extract_zip(project, root, approved):
+def _extract_zip(project, root, approved, config):
     if not project.source_archive:
         raise DeployError("The project has no source archive.")
     with project.source_archive.open("rb") as source:
@@ -120,7 +146,9 @@ def _extract_zip(project, root, approved):
                 _relative(entry.filename)
             archive.extractall(root)
     children = list(root.iterdir())
-    if len(children) == 1 and children[0].is_dir():
+    configured_paths = [config.get("document_root"), config.get("entry_point"), *config.get("required_files", [])]
+    expected_roots = {path.parts[0] for name in configured_paths if name and (path := _relative(name)).parts}
+    if len(children) == 1 and children[0].is_dir() and children[0].name not in expected_roots:
         wrapped = children[0].rename(root.parent / "unwrapped")
         for item in wrapped.iterdir():
             item.rename(root / item.name)
@@ -213,13 +241,17 @@ def _health_check(deployment):
     _log(deployment, "Health check passed.")
 
 
-def _execute(deployment, state_root):
-    project = deployment.project
+def _approved_source(project):
     approved = settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
     length = 40 if project.source_type == Project.Source.GIT else 64
     if not isinstance(approved, str) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", approved):
-        raise DeployError("No approved source revision is configured for this project on the deployment worker.")
+        raise DeployError("No approved source revision is configured for this project.")
+    return approved
 
+
+def _execute(deployment, state_root):
+    project = deployment.project
+    approved = _approved_source(project)
     root = _workspace(project)
     with tempfile.TemporaryDirectory(prefix="deployment-", dir=state_root) as directory:
         scratch = Path(directory)
@@ -231,7 +263,7 @@ def _execute(deployment, state_root):
         else:
             staged = scratch / "source"
             staged.mkdir()
-            _extract_zip(project, staged, approved)
+            _extract_zip(project, staged, approved, deployment.config_snapshot)
             _preserve_zip_data(root, staged, [".env", "cgi-bin", *deployment.config_snapshot.get("writable_paths", [])])
             deployment.source_ref = approved
             deployment.save(update_fields=["source_ref"])
@@ -248,25 +280,98 @@ def _execute(deployment, state_root):
     _health_check(deployment)
 
 
-def run_deployment(deployment):
-    project = deployment.project
+def _lock_root(project):
     if not SLUG_RE.fullmatch(project.slug):
-        return False
+        raise DeployError("The project workspace identifier is invalid.")
     lock_root = private_source_root() / str(project.owner_id) / project.slug
     lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return lock_root
+
+
+def _fail_running(pk, message):
+    deployment = Deployment.objects.filter(pk=pk, status=Deployment.Status.RUNNING).first()
+    if deployment:
+        logs = (deployment.logs + f"ERROR: {message}\n")[-MAX_LOG_CHARS:]
+        Deployment.objects.filter(pk=pk, status=Deployment.Status.RUNNING).update(status=Deployment.Status.FAILED, logs=logs)
+
+
+def _watch_process(process, pk, diagnostics):
+    try:
+        code = process.wait()
+        if code:
+            diagnostics.seek(max(0, diagnostics.seek(0, os.SEEK_END) - 4000))
+            logger.warning("Deployment process %s exited with status %s: %s", pk, code, diagnostics.read().decode(errors="replace"))
+        _fail_running(pk, "The deployment process stopped before it recorded a result.")
+    finally:
+        diagnostics.close()
+        close_old_connections()
+
+
+def reconcile_deployments(project):
+    stale = project.deployments.filter(status=Deployment.Status.RUNNING, date__lt=timezone.now() - STARTUP_GRACE)
+    if not stale.exists():
+        return
+    try:
+        lock_root = _lock_root(project)
+        with FileLock(lock_root / "sync.lock", timeout=0):
+            for pk in stale.values_list("pk", flat=True):
+                _fail_running(pk, "The deployment process stopped before it recorded a result.")
+    except (Timeout, OSError, GitSyncError, DeployError):
+        return
+
+
+def start_deployment(project):
+    snapshot = project.template.deploy_config.snapshot()
+    try:
+        _approved_source(project)
+        _workspace(project)
+        lock_root = _lock_root(project)
+    except (DeployError, GitSyncError, OSError) as error:
+        return Deployment.objects.create(
+            project=project, config_snapshot=snapshot, status=Deployment.Status.FAILED, logs=f"ERROR: {error}\n",
+        )
+
+    try:
+        with FileLock(lock_root / "launch.lock", timeout=0):
+            reconcile_deployments(project)
+            if project.deployments.filter(status=Deployment.Status.RUNNING).exists():
+                raise DeploymentInProgress("A deployment is already running for this project.")
+            project.deployments.filter(status=Deployment.Status.PENDING).update(
+                status=Deployment.Status.FAILED, logs="Superseded by a directly started deployment.\n",
+            )
+            deployment = Deployment.objects.create(
+                project=project, config_snapshot=snapshot, status=Deployment.Status.RUNNING, logs="Starting deployment process.\n",
+            )
+            diagnostics = None
+            try:
+                diagnostics = tempfile.TemporaryFile()
+                process = subprocess.Popen(
+                    [sys.executable, str(settings.BASE_DIR / "manage.py"), "run_deployment", str(deployment.pk)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=diagnostics, start_new_session=True,
+                )
+            except OSError:
+                if diagnostics is not None:
+                    diagnostics.close()
+                logger.exception("Could not start deployment %s", deployment.pk)
+                _fail_running(deployment.pk, "The web server could not launch the deployment process.")
+                deployment.refresh_from_db()
+            else:
+                Thread(target=_watch_process, args=(process, deployment.pk, diagnostics), daemon=True).start()
+            return deployment
+    except Timeout as error:
+        raise DeploymentInProgress("A deployment is already starting for this project.") from error
+
+
+def run_deployment(deployment):
+    project = deployment.project
+    lock_root = _lock_root(project)
     try:
         with FileLock(lock_root / "sync.lock", timeout=0):
             deployment.refresh_from_db(fields=["status", "logs", "source_ref"])
-            if deployment.status == Deployment.Status.RUNNING:
-                _log(deployment, "The previous worker stopped. Queue a new deployment to retry.")
-                deployment.status = Deployment.Status.FAILED
-                deployment.save(update_fields=["status"])
-                return True
-            if deployment.status != Deployment.Status.PENDING:
+            if deployment.status != Deployment.Status.RUNNING:
                 return False
-            deployment.status = Deployment.Status.RUNNING
-            deployment.save(update_fields=["status"])
-            _log(deployment, "Deployment worker started.")
+            _log(deployment, "Deployment process started.")
             try:
                 _execute(deployment, lock_root)
             except (DeployError, GitSyncError, OSError, ValueError, zipfile.BadZipFile, requests.RequestException) as error:
@@ -282,4 +387,5 @@ def run_deployment(deployment):
             deployment.save(update_fields=["status"])
             return True
     except Timeout:
+        _fail_running(deployment.pk, "The project workspace is busy. Try again after the current operation finishes.")
         return False

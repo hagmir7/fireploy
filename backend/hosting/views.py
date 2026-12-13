@@ -24,6 +24,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from . import serializers
+from .deploy import DeploymentInProgress, reconcile_deployments, start_deployment
 from .exceptions import (
     CPanelConflict,
     CPanelError,
@@ -57,6 +58,11 @@ class WorkspaceUnavailable(APIException):
     status_code = 502
     default_detail = "Could not prepare your workspace. Try again later."
     default_code = "workspace_unavailable"
+
+
+class DeploymentConflict(APIException):
+    status_code = 409
+    default_code = "deployment_in_progress"
 
 
 
@@ -425,10 +431,16 @@ class DeploymentViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data["project"]
-        serializer.save(
-            config_snapshot=project.template.deploy_config.snapshot(),
-            logs="Queued for a deployment worker.\n",
-        )
+        try:
+            serializer.instance = start_deployment(project)
+        except DeploymentInProgress as error:
+            raise DeploymentConflict(str(error)) from error
+
+    def list(self, request, *args, **kwargs):
+        running = self.get_queryset().filter(status=Deployment.Status.RUNNING)
+        for project in Project.objects.filter(deployments__in=running).distinct():
+            reconcile_deployments(project)
+        return super().list(request, *args, **kwargs)
 
 
 
