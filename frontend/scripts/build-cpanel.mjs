@@ -5,9 +5,15 @@ import { fileURLToPath } from "node:url";
 
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(frontend, "node_modules", "next", "dist", "bin", "next");
+const djangoOrigin = process.env.DJANGO_API_ORIGIN?.trim() || "https://api.wecima.blog";
 const build = spawnSync(process.execPath, [cli, "build", "--webpack"], {
   cwd: frontend,
-  env: { ...process.env, FIREPLOY_CPANEL_BUILD: "1" },
+  env: {
+    ...process.env,
+    FIREPLOY_CPANEL_BUILD: "1",
+    DJANGO_API_ORIGIN: djangoOrigin,
+    NEXT_PUBLIC_API_URL: "/api",
+  },
   stdio: "inherit",
 });
 if (build.error) throw build.error;

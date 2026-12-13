@@ -331,8 +331,9 @@ because native SWC cannot load, run from frontend/:
   npm ci --include=dev
   npm run build:cpanel
 
-Set DJANGO_API_ORIGIN before building so the production rewrites use your
-Django service. Use server.js as the Node.js application startup file.
+The cPanel build proxies same-origin API traffic to https://api.wecima.blog.
+Export DJANGO_API_ORIGIN before building to override that destination.
+Use server.js as the Node.js application startup file.
 The script uses Webpack and packages the standalone server and static assets.
 For the wecima.blog test deployment, see the exact frontend build command
 and Django origin settings in README.md.

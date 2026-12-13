@@ -25,7 +25,7 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | `/api` | Workspace API base. The relative default keeps cookies and CSRF on the frontend origin. |
-| `DJANGO_API_ORIGIN` | `http://127.0.0.1:8000` | Server-side proxy destination for Django API and authentication requests. |
+| `DJANGO_API_ORIGIN` | `http://127.0.0.1:8000` locally, `https://api.wecima.blog` for cPanel builds | Server-side proxy destination for Django API and authentication requests. |
 | `NEXT_PUBLIC_OWNED_DOMAINS` | `0` | Set to `1` when the configured API exposes the owner-scoped domain and DNS contract. |
 | `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
 
@@ -68,7 +68,7 @@ npm ci --include=dev
 npm run build:cpanel
 ```
 
-The build packages the standalone server, CSS, JavaScript, fonts, and public assets. Set `DJANGO_API_ORIGIN` before building so the generated API rewrites point to your Django service. In the cPanel Node.js app, use `server.js` as the startup file and restart the app after a successful build.
+The build packages the standalone server, CSS, JavaScript, fonts, and public assets. It uses the frontend's same-origin `/api` path and proxies Django requests to `https://api.wecima.blog`. To target a different server, export `DJANGO_API_ORIGIN` in the shell before building. Next.js stores the destination in the build, so changing an environment variable in the Node.js app settings requires a rebuild. Use `server.js` as the startup file and restart the app after a successful build.
 
 For the `wecima.blog` test deployment, use the API at `https://api.wecima.blog`:
 

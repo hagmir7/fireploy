@@ -118,7 +118,7 @@ python3 dev.py
 - The launcher checks ports 3000 and 8000 before starting and exits with a clear message if either is occupied; it does not replace an existing process.
 - The launcher uses `backend/venv` automatically. On Windows it prefers `.tools/node-v26.14.0-win-x64/node.exe` when present, otherwise Node from `PATH`.
 - Use the same frontend hostname throughout an authentication session. Do not stop or replace a user's existing server merely to run a check.
-- Use `npm run build:cpanel` from `frontend/` for hosts whose native Next.js SWC bindings cannot load. The script builds with Webpack and packages the standalone server and static assets for the cPanel startup file `frontend/server.js`. Set `DJANGO_API_ORIGIN` to the appropriate backend origin before this build so the generated rewrites use it.
+- Use `npm run build:cpanel` from `frontend/` for hosts whose native Next.js SWC bindings cannot load. The script builds with Webpack and packages the standalone server and static assets for `frontend/server.js`. It builds with same-origin `/api` and the Django destination `https://api.wecima.blog`. A `DJANGO_API_ORIGIN` exported in the build shell overrides the destination.
 
 Backend setup/update, Windows:
 
@@ -282,7 +282,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Wrap components using `useSearchParams` in Suspense where needed for production prerendering.
 - Maintain loading, pending, error, empty, and success states; label form inputs, use appropriate autocomplete, and support keyboard navigation and mobile layouts.
 - Auth requests use same-origin `/api/auth/` paths through Next.js. Preserve cookie and CSRF transport through the proxy.
-- `DJANGO_API_ORIGIN` is the server-only proxy destination and defaults to `http://127.0.0.1:8000`. `NEXT_PUBLIC_API_URL` sets the workspace and sample-data API base, with `/api` recommended for same-origin session access. Validate workspace API responses with Zod in development and log schema paths and issue codes without response values.
+- `DJANGO_API_ORIGIN` is the server-only proxy destination and defaults to `http://127.0.0.1:8000` for standard builds. The cPanel build script sets its production defaults explicitly. `NEXT_PUBLIC_API_URL` sets the workspace and sample-data API base, with `/api` recommended for same-origin session access. Validate workspace API responses with Zod in development and log schema paths and issue codes without response values.
 - Preserve rewrite ordering: auth paths retain their slashless endpoints; ordinary Django API routes and OAuth callbacks use their required trailing slashes. Preserve `skipTrailingSlashRedirect` behavior to avoid redirect loops.
 - OAuth callbacks are registered at the public frontend origin, through `/accounts/google/login/callback/` and `/accounts/github/login/callback/`; see `AUTH_SETUP.txt`.
 - Trust forwarded host/protocol headers only behind a trusted proxy. Production configuration must use HTTPS, explicit host/origin allowlists, Secure cookies, and a shared rate-limit cache for multiple backend workers.
@@ -369,6 +369,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
 | 2026-12-13 | Locale rules, cPanel test origin, browser test, guides, snapshot | Replaced absolute middleware rewrites and redirects with relative Next.js rules so cPanel listener ports stay internal. Documented building wecima.blog with the api.wecima.blog proxy destination. | ESLint, frontend unit tests, all five Playwright tests and WASM cPanel build passed. Local reverse-proxy checks passed in four locales, preserved queries and cookies, and reached live Django health and auth options. Public frontend redeployment remains pending. |
 | 2026-12-13 | cPanel frontend build, Tailwind PostCSS, demo boundary, guides, snapshot | Added a Webpack cPanel build that packages standalone Next.js output and static assets when native SWC is unavailable. | WASM-only Webpack and standard Turbopack builds passed. The standalone entrypoint served the Arabic RTL page, compiled Tailwind CSS and a WOFF2 font. ESLint, contract typecheck and frontend tests passed. |
 | 2026-12-13 | Backend requirements, setup guides, snapshot | Consolidated mysqlclient 2.3.2 into the standard backend requirements file and documented Linux build prerequisites. | Requirements dry run, pip dependency consistency, mysqlclient import and Django system checks passed. |
@@ -378,7 +379,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
 | 2026-12-13 | Workspace service, tests, guides, snapshot | Create only the user-ID directory on cPanel and in the optional local test root. | All 60 backend tests passed, including empty local workspaces, exact cPanel paths, and retry after partial creation. Django system and migration checks passed. |
 | 2026-12-13 | Workspace service, Django settings, tests, guides, snapshot | Added an optional local workspace root for testing alongside cPanel. Each destination is attempted independently. | All 60 backend tests passed, including creation under a temporary local root and cPanel provisioning despite a local filesystem error. Django system and migration checks passed. A read-only cPanel check found both site directories for user 2. |
-| 2026-12-13 | Account signals, cPanel workspaces, retry command, guides, snapshot | Create `website-1` and `website-2` for verified accounts on cPanel. Preserve email verification on provider failure and support safe retries for existing verified users. | Django system check and all 59 backend tests passed. Migration check detected no changes. Mocked cPanel tests verified paths, verification and OAuth triggers, and retry after partial creation. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -727,7 +727,7 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | `/api` | Workspace API base. The relative default keeps cookies and CSRF on the frontend origin. |
-| `DJANGO_API_ORIGIN` | `http://127.0.0.1:8000` | Server-side proxy destination for Django API and authentication requests. |
+| `DJANGO_API_ORIGIN` | `http://127.0.0.1:8000` locally, `https://api.wecima.blog` for cPanel builds | Server-side proxy destination for Django API and authentication requests. |
 | `NEXT_PUBLIC_OWNED_DOMAINS` | `0` | Set to `1` when the configured API exposes the owner-scoped domain and DNS contract. |
 | `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
 
@@ -770,7 +770,7 @@ npm ci --include=dev
 npm run build:cpanel
 ```
 
-The build packages the standalone server, CSS, JavaScript, fonts, and public assets. Set `DJANGO_API_ORIGIN` before building so the generated API rewrites point to your Django service. In the cPanel Node.js app, use `server.js` as the startup file and restart the app after a successful build.
+The build packages the standalone server, CSS, JavaScript, fonts, and public assets. It uses the frontend's same-origin `/api` path and proxies Django requests to `https://api.wecima.blog`. To target a different server, export `DJANGO_API_ORIGIN` in the shell before building. Next.js stores the destination in the build, so changing an environment variable in the Node.js app settings requires a rebuild. Use `server.js` as the startup file and restart the app after a successful build.
 
 For the `wecima.blog` test deployment, use the API at `https://api.wecima.blog`:
 
@@ -1124,8 +1124,9 @@ because native SWC cannot load, run from frontend/:
   npm ci --include=dev
   npm run build:cpanel
 
-Set DJANGO_API_ORIGIN before building so the production rewrites use your
-Django service. Use server.js as the Node.js application startup file.
+The cPanel build proxies same-origin API traffic to https://api.wecima.blog.
+Export DJANGO_API_ORIGIN before building to override that destination.
+Use server.js as the Node.js application startup file.
 The script uses Webpack and packages the standalone server and static assets.
 For the wecima.blog test deployment, see the exact frontend build command
 and Django origin settings in README.md.
@@ -6609,7 +6610,7 @@ if __name__ == "__main__":
 FILE: frontend/.env.example
 ```text
 NEXT_PUBLIC_API_URL=/api
-# Server-only destination for same-origin authentication and OAuth callbacks.
+# Local Django proxy destination. The cPanel build defaults to https://api.wecima.blog.
 DJANGO_API_ORIGIN=http://127.0.0.1:8000
 # Enable only when the API exposes owner-scoped domain endpoints.
 NEXT_PUBLIC_OWNED_DOMAINS=0
@@ -22824,9 +22825,15 @@ import { fileURLToPath } from "node:url";
 
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(frontend, "node_modules", "next", "dist", "bin", "next");
+const djangoOrigin = process.env.DJANGO_API_ORIGIN?.trim() || "https://api.wecima.blog";
 const build = spawnSync(process.execPath, [cli, "build", "--webpack"], {
   cwd: frontend,
-  env: { ...process.env, FIREPLOY_CPANEL_BUILD: "1" },
+  env: {
+    ...process.env,
+    FIREPLOY_CPANEL_BUILD: "1",
+    DJANGO_API_ORIGIN: djangoOrigin,
+    NEXT_PUBLIC_API_URL: "/api",
+  },
   stdio: "inherit",
 });
 if (build.error) throw build.error;
