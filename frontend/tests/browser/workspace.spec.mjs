@@ -79,3 +79,15 @@ test("staff catalog is usable in a mobile RTL dashboard", async ({ page }) => {
   await expect(page.getByText("تطبيقات الويب", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("public English routes work through a proxy with a different listener port", async ({ request }) => {
+  const headers = { Host: "frontend.example.test", "X-Forwarded-Proto": "https" };
+  const home = await request.get("/", { headers });
+  expect(home.status()).toBe(200);
+  expect(await home.text()).toContain('<html lang="en"');
+
+  const redirect = await request.get("/en/reset-password?key=test%3Akey", { headers, maxRedirects: 0 });
+  expect(redirect.status()).toBe(308);
+  expect(new URL(redirect.headers().location, "https://frontend.example.test").href)
+    .toBe("https://frontend.example.test/reset-password?key=test%3Akey");
+});

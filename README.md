@@ -70,6 +70,14 @@ npm run build:cpanel
 
 The build packages the standalone server, CSS, JavaScript, fonts, and public assets. Set `DJANGO_API_ORIGIN` before building so the generated API rewrites point to your Django service. In the cPanel Node.js app, use `server.js` as the startup file and restart the app after a successful build.
 
+For the `wecima.blog` test deployment, use the API at `https://api.wecima.blog`:
+
+```bash
+DJANGO_API_ORIGIN=https://api.wecima.blog NEXT_PUBLIC_API_URL=/api npm run build:cpanel
+```
+
+Django's frontend origin for verification and password reset links is `FRONTEND_URL=https://wecima.blog`. Keep `wecima.blog` and `api.wecima.blog` in Django's host allowlist as appropriate for direct and proxied requests, and trust `https://wecima.blog` for CSRF.
+
 ## Layout
 
 - `frontend/app/[locale]/dashboard/` loads the authenticated workspace.

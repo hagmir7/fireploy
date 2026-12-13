@@ -114,7 +114,7 @@ Structure
         auth/callback/page.jsx
         dashboard/page.jsx
     messages/                     en.json, ar.json, fr.json, es.json
-    proxy.js                      public locale routing
+    proxy.js                      backend language cookie
     components/                   shared auth, navigation, locale and hosting UI
       project-workspace.jsx       device-local project draft composer
       service-icon.jsx            hosting service icons
@@ -334,6 +334,8 @@ because native SWC cannot load, run from frontend/:
 Set DJANGO_API_ORIGIN before building so the production rewrites use your
 Django service. Use server.js as the Node.js application startup file.
 The script uses Webpack and packages the standalone server and static assets.
+For the wecima.blog test deployment, see the exact frontend build command
+and Django origin settings in README.md.
 
 Start both servers with one command from <project_root>:
 
