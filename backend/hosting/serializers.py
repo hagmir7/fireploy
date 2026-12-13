@@ -4,9 +4,7 @@ from pathlib import PurePosixPath
 from django.db import transaction
 from rest_framework import serializers
 
-from .exceptions import CPanelValidationError
 from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
-from .services.domains import normalize_docroot
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
 from .services.project_domains import platform_domain
 from .services.subdomains import LABEL_RE
@@ -260,15 +258,6 @@ class ProjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"template": "This template has no deploy configuration yet."}
             )
-        if label:
-            public_root = PurePosixPath(config.document_root)
-            try:
-                if public_root.is_absolute() or len(config.document_root) > 150:
-                    raise CPanelValidationError("Invalid project document root.")
-                normalize_docroot(str(PurePosixPath("published") / public_root))
-            except CPanelValidationError as exc:
-                raise serializers.ValidationError({"template": "This template needs a valid document root."}) from exc
-
         source_type = get("source_type")
         if source_type == Project.Source.GIT:
             if not get("git_url"):

@@ -539,15 +539,16 @@ Projects: choose a configured template and upload a ZIP up to 100 MB or enter
 an HTTPS public GitHub repository and branch. Git projects attempt to clone
 when created. Open the project Overview to clone an existing project or pull
 changes. The Django host needs Git and a writable private GIT_SOURCE_ROOT
-(default ~/.fireploy-git). GIT_WORKSPACE_CHECKOUTS=True stores checkouts in
-www/users/<user-id>/<project-slug>/source/<source-version>/ on cPanel or under
-LOCAL_WORKSPACE_ROOT locally. Source directories must be blocked in the web
-server configuration before enabling this on cPanel. See README.md for the
-server rule and how existing checkouts move on the next sync.
+(default ~/.fireploy-git). GIT_WORKSPACE_CHECKOUTS=True clones directly into
+www/users/<user-id>/<project-slug>/ on cPanel or under LOCAL_WORKSPACE_ROOT
+locally. Set GIT_PROJECT_ROOT_HTTP_PROTECTED=True on cPanel after securing
+the project roots in the server configuration. See README.md for the server
+rule and how existing checkouts move on the next sync.
 Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
-project subdomains. cPanel points them at the workspace's published/ directory
-plus the template document root. The project overview can retry setup. See
-README.md for the domain and serving configuration.
+project subdomains. cPanel points new addresses at the project directory itself
+under www/users/<user-id>/<project-slug>/. Keep private source and secrets out
+of public access. The project overview can retry setup. See README.md for the
+domain and serving configuration.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.

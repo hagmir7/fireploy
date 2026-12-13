@@ -1,5 +1,4 @@
 import logging
-from pathlib import PurePosixPath
 
 from django.conf import settings
 from django.db import transaction
@@ -23,14 +22,13 @@ def platform_domain():
 
 @transaction.atomic
 def reserve_default_domain(project, label):
-    docroot = str(PurePosixPath(project.workspace_rel) / "published" / project.template.deploy_config.document_root)
     domain, created = Domain.objects.get_or_create(
         name=f"{label}.{platform_domain()}",
         defaults={
             "owner": project.owner,
             "project": project,
             "kind": Domain.Kind.SUBDOMAIN,
-            "docroot": docroot,
+            "docroot": project.workspace_rel,
         },
     )
     if not created:

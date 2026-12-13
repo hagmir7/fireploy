@@ -158,7 +158,7 @@ class HostingManagementTests(TestCase):
             self.assertEqual(sync.call_count, 2)
 
     @override_settings(CPANEL_USERNAME="sc4agha6919", PLATFORM_DOMAIN="sites.example.test")
-    def test_project_default_domain_uses_published_template_root_and_can_retry(self):
+    def test_project_default_domain_uses_workspace_root_and_can_retry(self):
         technology = Technology.objects.create(name="PHP")
         template = Template.objects.create(
             name="Laravel", technology=technology, category=TemplateCategory.objects.create(name="Web"),
@@ -184,7 +184,7 @@ class HostingManagementTests(TestCase):
             project = response.json()
             self.assertEqual(project["domain"], "testwebsite.sites.example.test")
             self.assertEqual(project["default_domain_status"], "failed")
-            docroot = f"www/users/{self.member.pk}/{project['slug']}/published/public"
+            docroot = f"www/users/{self.member.pk}/{project['slug']}"
             self.assertEqual(project["docroot"], docroot)
             subdomains.create_subdomain.assert_called_once_with(
                 "testwebsite", rootdomain="sites.example.test", docroot=f"public_html/{docroot[4:]}",

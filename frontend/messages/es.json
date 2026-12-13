@@ -401,7 +401,7 @@
   "workspace.defaultDomainInvalid": "Introduce un subdominio válido con letras, números y guiones.",
   "workspace.defaultDomainPending": "La configuración del dominio sigue pendiente. Puedes reintentarla aquí.",
   "workspace.copyGitCheckout": "Copiar la ruta de la copia de trabajo de Git",
-  "workspace.gitSyncHint": "Clonar y traer cambios actualiza la copia de trabajo privada. El directorio de alojamiento recibe los archivos al publicar el sitio.",
+  "workspace.gitSyncHint": "Clonar y traer cambios actualiza la copia de trabajo de Git.",
   "workspace.gitSyncError.failed": "No se pudo sincronizar. Comprueba que el repositorio sea público y que exista la rama.",
   "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
   "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",

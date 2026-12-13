@@ -38,10 +38,14 @@ class GitSourceTests(SimpleTestCase):
                 if url in args:
                     args = [origin.as_uri() if arg == url else arg for arg in args]
                     kwargs["env"]["GIT_ALLOW_PROTOCOL"] = "file"
+                    if "clone" in args:
+                        result = run(args, **kwargs)
+                        fixture_git(Path(args[-1]), "remote", "set-url", "origin", url)
+                        return result
                 return run(args, **kwargs)
 
             with (
-                self.settings(GIT_SOURCE_ROOT=root / "private", LOCAL_WORKSPACE_ROOT=str(root / "public")),
+                self.settings(GIT_SOURCE_ROOT=root / "private", LOCAL_WORKSPACE_ROOT=str(root / "public"), GIT_WORKSPACE_CHECKOUTS=False),
                 patch("hosting.services.git_source.subprocess.run", side_effect=use_local_fixture),
             ):
                 self.assertEqual(sync_git_source(project), {"revision": initial, "error": ""})
@@ -72,7 +76,8 @@ class GitSourceTests(SimpleTestCase):
                 project.git_branch = "main"
                 with self.settings(GIT_WORKSPACE_CHECKOUTS=True):
                     self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
-                    destination = root / "public" / "7" / project.slug / "source" / checkout.parent.name
+                    destination = root / "public" / "7" / project.slug
+                    destination.mkdir(parents=True)
                     self.assertEqual(sync_git_source(project), {"revision": updated, "error": "conflict"})
                     self.assertFalse(checkout.exists())
                     self.assertEqual((destination / "README.md").read_text(), "local edit")
@@ -85,9 +90,30 @@ class GitSourceTests(SimpleTestCase):
                     self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
                     self.assertEqual((destination / "README.md").read_text(), "third")
 
-                    project.slug = "new-project"
+                    # The previous workspace layout put the checkout below source/<version>.
+                    staged = destination.rename(root / "staged")
+                    nested = destination / "source" / checkout.parent.name
+                    nested.parent.mkdir(parents=True)
+                    staged.rename(nested)
+                    (destination / "existing.txt").write_text("keep this file")
+                    self.assertEqual(sync_git_source(project)["error"], "conflict")
+                    self.assertTrue((nested / ".git").is_dir())
+                    self.assertEqual((destination / "existing.txt").read_text(), "keep this file")
+                    self.assertEqual(git_sync_report(project)["checkout"], str(nested))
+                    (destination / "existing.txt").unlink()
                     self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
-                    new_checkout = root / "public" / "7" / project.slug / "source" / destination.name
+                    self.assertEqual((destination / "README.md").read_text(), "third")
+                    self.assertFalse(nested.exists())
+
+                    project.git_url = "https://github.com/example/another-project"
+                    self.assertEqual(sync_git_source(project)["error"], "conflict")
+                    self.assertEqual((destination / "README.md").read_text(), "third")
+                    project.git_url = url
+
+                    project.slug = "new-project"
+                    new_checkout = root / "public" / "7" / project.slug
+                    new_checkout.mkdir()
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
                     self.assertEqual((new_checkout / "README.md").read_text(), "third")
                     self.assertFalse((checkout_directory(project) / "checkout").exists())
 
@@ -107,3 +133,15 @@ class GitSourceTests(SimpleTestCase):
             GIT_SOURCE_ROOT=Path(directory) / "sources", LOCAL_WORKSPACE_ROOT=directory,
         ):
             self.assertEqual(sync_git_source(project)["error"], "unavailable")
+
+    def test_cpanel_root_checkout_requires_http_protection_setting(self):
+        project = SimpleNamespace(
+            git_url="https://github.com/example/project", git_branch="main",
+            owner_id=7, slug="example-project",
+        )
+        with (
+            TemporaryDirectory() as directory,
+            self.settings(GIT_SOURCE_ROOT=directory, GIT_WORKSPACE_CHECKOUTS=True, GIT_PROJECT_ROOT_HTTP_PROTECTED=False),
+            patch("hosting.services.git_source.Path.home", return_value=Path("/home/sc4agha6919")),
+        ):
+            self.assertEqual(sync_git_source(project), {"revision": "", "error": "unavailable"})

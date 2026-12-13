@@ -401,7 +401,7 @@
   "workspace.defaultDomainInvalid": "Enter a valid subdomain using letters, numbers, and hyphens.",
   "workspace.defaultDomainPending": "The domain setup has not finished. You can retry it here.",
   "workspace.copyGitCheckout": "Copy Git checkout path",
-  "workspace.gitSyncHint": "Clone and pull update the private Git checkout. The hosting directory receives files when the site is published.",
+  "workspace.gitSyncHint": "Clone and pull update the Git checkout.",
   "workspace.gitSyncError.failed": "Could not sync. Check that the repository is public and the branch exists.",
   "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
   "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",

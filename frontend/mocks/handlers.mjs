@@ -133,11 +133,11 @@ export function createDemoHandlers({ staff = false } = {}) {
       const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
-        docroot: domain ? `www/users/${user.id}/project-${id}/published` : "",
+        docroot: domain ? `www/users/${user.id}/project-${id}` : "",
         default_domain_status: domain ? "active" : null,
         created_at: now(), updated_at: now(),
         git_sync: data.source_type === "git" ? {
-          revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `~/.fireploy-git/${user.id}/project-${id}/demo/checkout`,
+          revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `www/users/${user.id}/project-${id}`,
         } : null };
       projects.unshift(row);
       return json(projectRow(row), 201);

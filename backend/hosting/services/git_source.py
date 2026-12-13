@@ -57,16 +57,18 @@ def _checkout_path(project, directory):
         return directory / "checkout"
 
     if Path.home().resolve() == Path(CPANEL_HOME).resolve():
+        if not settings.GIT_PROJECT_ROOT_HTTP_PROTECTED:
+            raise GitSyncError("unavailable")
         root = Path(WORKSPACE_ROOT).resolve()
     elif settings.LOCAL_WORKSPACE_ROOT:
         root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
     else:
         raise GitSyncError("unavailable")
 
-    parent = root / str(int(project.owner_id)) / project.slug / "source"
-    if parent.resolve() != parent:
+    checkout = root / str(int(project.owner_id)) / project.slug
+    if checkout.resolve() != checkout:
         raise GitSyncError("conflict")
-    return parent / directory.name
+    return checkout
 
 
 def _has_checkout(checkout):
@@ -95,9 +97,33 @@ def git_sync_state(project):
 def _existing_checkout(project, directory):
     checkout = _checkout_path(project, directory)
     legacy = directory / "checkout"
-    if settings.GIT_WORKSPACE_CHECKOUTS and not checkout.exists() and not checkout.is_symlink():
-        return legacy
+    if checkout != legacy and not _has_checkout(checkout):
+        parked = directory / "workspace-before-root"
+        for previous in (parked / "source" / directory.name, checkout / "source" / directory.name, legacy):
+            if previous.resolve() == previous and _has_checkout(previous):
+                return previous
     return checkout
+
+
+def _prepare_workspace(project, directory, checkout):
+    checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if _has_checkout(checkout):
+        return
+
+    previous = _existing_checkout(project, directory)
+    parked = directory / "workspace-before-root"
+    old_source = checkout / "source"
+    if previous == old_source / directory.name:
+        if set(checkout.iterdir()) != {old_source} or set(old_source.iterdir()) != {previous} or parked.exists():
+            raise GitSyncError("conflict")
+        checkout.rename(parked)
+        # If interrupted here, the next sync finds the checkout in the parked workspace.
+        previous = parked / "source" / directory.name
+    elif checkout.exists() and (not checkout.is_dir() or any(checkout.iterdir())):
+        raise GitSyncError("conflict")
+
+    if previous != checkout:
+        previous.rename(checkout)
 
 
 def git_sync_report(project, state=None):
@@ -114,6 +140,9 @@ def git_sync_report(project, state=None):
     except (GitSyncError, OSError):
         return state
 
+    if home == Path(CPANEL_HOME).resolve() and checkout.is_relative_to(Path(WORKSPACE_ROOT).resolve()):
+        path = Path(WORKSPACE_ROOT) / checkout.relative_to(Path(WORKSPACE_ROOT).resolve())
+        return {**state, "checkout": str(path)}
     path = f"~/{checkout.relative_to(home).as_posix()}" if checkout.is_relative_to(home) else str(checkout)
     return {**state, "checkout": path}
 
@@ -145,7 +174,7 @@ def _update_checkout(project, directory, checkout):
     url = github_url(project.git_url)
     if checkout.is_symlink():
         raise GitSyncError("conflict")
-    if not checkout.exists():
+    if not checkout.exists() or (checkout.is_dir() and not any(checkout.iterdir())):
         with TemporaryDirectory(prefix="clone-", dir=directory) as staging:
             source = Path(staging) / "checkout"
             _git("clone", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules",
@@ -157,7 +186,8 @@ def _update_checkout(project, directory, checkout):
     if not _has_checkout(checkout):
         raise GitSyncError("conflict")
     if (
-        _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
+        _git("config", "--local", "--get", "remote.origin.url", cwd=checkout) != url
+        or _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
         or _git("status", "--porcelain", cwd=checkout)
     ):
         raise GitSyncError("conflict")
@@ -182,14 +212,12 @@ def sync_git_source(project):
         checkout = _checkout_path(project, directory)
         private_source_root().mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with FileLock(directory / "sync.lock", timeout=0):
-            legacy = directory / "checkout"
-            if checkout != legacy and not checkout.exists() and not checkout.is_symlink():
-                checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                if _has_checkout(legacy):
-                    legacy.rename(checkout)
-            state = _sync_state(directory, checkout)
+        lock_directory = directory.parent if settings.GIT_WORKSPACE_CHECKOUTS else directory
+        with FileLock(lock_directory / "sync.lock", timeout=0):
+            state = _sync_state(directory, _existing_checkout(project, directory))
             try:
+                if settings.GIT_WORKSPACE_CHECKOUTS:
+                    _prepare_workspace(project, directory, checkout)
                 state = {"revision": _update_checkout(project, directory, checkout), "error": ""}
             except GitSyncError as exc:
                 state["error"] = str(exc)

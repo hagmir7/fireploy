@@ -401,7 +401,7 @@
   "workspace.defaultDomainInvalid": "Saisissez un sous-domaine valide avec des lettres, des chiffres et des tirets.",
   "workspace.defaultDomainPending": "La configuration du domaine est inachevée. Vous pouvez réessayer ici.",
   "workspace.copyGitCheckout": "Copier le chemin de la copie de travail Git",
-  "workspace.gitSyncHint": "Le clonage et la récupération mettent à jour la copie de travail privée. Les fichiers sont placés dans le répertoire d’hébergement lors de la publication du site.",
+  "workspace.gitSyncHint": "Le clonage et la récupération mettent à jour la copie de travail Git.",
   "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
   "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
   "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",

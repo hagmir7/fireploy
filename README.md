@@ -35,31 +35,33 @@ Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` th
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
 
-Django needs Git on its `PATH`. By default, checkouts, sync state, and locks live under `GIT_SOURCE_ROOT` (`~/.fireploy-git`), outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
+Django needs Git on its `PATH`. Sync state and locks live under `GIT_SOURCE_ROOT` (`~/.fireploy-git`), outside the web root. The project overview shows the checkout path. Source sync leaves Composer and publishing to the deployment workflow.
 
 #### Store Git checkouts in project workspaces
 
-On cPanel the workspace path is `/home/sc4agha6919/www/users/<user-id>/<project-slug>/source/<source-version>/`. On a local Django host, set `LOCAL_WORKSPACE_ROOT` to the directory that contains the user-ID folders.
+Set `GIT_WORKSPACE_CHECKOUTS=True` to place the Git checkout directly in the per-project folder under the user-ID directory created at email verification. On cPanel the path is `/home/sc4agha6919/www/users/<user-id>/<project-slug>/`. On a local Django host, set `LOCAL_WORKSPACE_ROOT` to the directory that contains the user-ID folders. With workspace checkouts disabled, Git continues to use the private root.
 
-Before enabling this on cPanel, have the hosting administrator block HTTP access to each project’s `source` tree in the server configuration and ignore all repository `.htaccess` files there. For example, where `www` resolves to `public_html`, an Apache rule for the physical path is:
+Before enabling this on cPanel, have the hosting administrator block HTTP access to the raw checkouts and ignore repository `.htaccess` files in the project folders. This includes the Git metadata and any application source, configuration or secrets. For project folders used for source storage only, an example Apache rule where `www` resolves to `public_html` is:
 
 ```apache
-<Directory "/home/sc4agha6919/public_html/users/*/*/source">
+<Directory "/home/sc4agha6919/public_html/users/*/*">
     AllowOverride None
     AllowOverrideList None
     Require all denied
 </Directory>
 ```
 
-Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file under a project's `source` directory is inaccessible over HTTP before enabling the setting. Keep that directory out of site document roots.
+Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file in a project root is inaccessible over HTTP. Then set `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` on cPanel and restart Django. Serving a site from this arrangement requires a server configuration that exposes only the application's public files.
 
-Set `GIT_WORKSPACE_CHECKOUTS=True` in Django’s `backend/.env`, then restart Django. Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem so Git checkouts can move atomically. Subsequent syncs use the workspace path. For existing projects, **Pull changes** moves the checkout on its next sync, including any local edits. Sync state and locks stay under `GIT_SOURCE_ROOT`.
+Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem. On the next **Pull changes**, Fireploy can move an existing private checkout into an empty project folder or move a sole checkout from the previous `source/<source-version>/` layout into the project root. The move preserves local edits. A destination with unrelated files or multiple old checkouts reports a conflict and preserves the files.
 
 ### Default project domains
 
 Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.
 
-During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to map it to the project's `published/` directory plus the template's document root. A Laravel template with a `public` document root points to `www/users/<user-id>/<project-slug>/published/public`. Open the project Overview to retry incomplete cPanel setup. cPanel routing, DNS and TLS must be available before serving traffic, and the publish directory needs site files before it can display the application.
+During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to use the project directory itself as its document root, at `/home/sc4agha6919/www/users/<user-id>/<project-slug>/`. Open the project Overview to retry incomplete cPanel setup. Existing domain mappings keep their recorded document roots.
+
+Keep application internals private. For Laravel, the web server should expose only the entry point and assets in `public/`. When cloning into a mapped project root, apply the server-level protection described above before running Git sync. The domain mapping sets up routing. Publishing, DNS propagation, and TLS readiness are separate.
 
 ### Django application database
 
