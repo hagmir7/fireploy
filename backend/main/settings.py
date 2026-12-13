@@ -11,6 +11,15 @@ load_dotenv(BASE_DIR / ".env")
 
 CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
 CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
+LOCAL_WORKSPACE_ROOT = os.environ.get("LOCAL_WORKSPACE_ROOT", "").strip()
+
+MAX_DOMAINS_PER_USER = 5
+
+
+
+USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
+PLATFORM_DOMAIN = "yourplatform.com"  # your own main domain
+WORKSPACE_MAX_MB = 500                # per user
 
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "")

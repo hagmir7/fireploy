@@ -1,7 +1,9 @@
 import os
 import re
 import runpy
+from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -11,6 +13,8 @@ from allauth.socialaccount.adapter import get_adapter
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
 
 
@@ -18,7 +22,12 @@ AUTH = "/api/auth/browser/v1/"
 PASSWORD = "River!Cloud-7319-spark"
 
 
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    CPANEL_USERNAME="",
+    CPANEL_PASSWORD="",
+    LOCAL_WORKSPACE_ROOT="",
+)
 class AuthenticationTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -112,6 +121,113 @@ class AuthenticationTests(TestCase):
         self.assertEqual(self.request("auth/login", {"email": "member@example.com", "password": PASSWORD}).status_code, 200)
         self.assertEqual(self.client.delete(AUTH + "auth/session").status_code, 403)
 
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_workspace_is_created_only_after_successful_email_verification(self):
+        with (
+            TemporaryDirectory() as temporary_root,
+            self.settings(LOCAL_WORKSPACE_ROOT=temporary_root),
+            patch("hosting.services.workspace.CPanelClient") as client_class,
+        ):
+            client = client_class.return_value.__enter__.return_value
+
+            def mkdir(module, operation, *, path, name, **kwargs):
+                self.assertEqual((module, operation), ("Fileman", "mkdir"))
+                return {"cpanelresult": {"event": {"result": 1}, "data": [{"name": name}]}}
+
+            client.api2.side_effect = mkdir
+            with self.captureOnCommitCallbacks(execute=True):
+                self.request("auth/signup", {"email": "new@example.com", "password": PASSWORD})
+                self.request("auth/email/verify", {"key": "invalid"})
+            client_class.assert_not_called()
+
+            user = get_user_model().objects.get(email="new@example.com")
+            workspace = Path(temporary_root) / str(user.pk)
+            self.assertFalse(workspace.exists())
+            key = self.email_key("verify-email")
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    AUTH + "auth/email/verify", {"key": key}, content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 403)
+            client_class.assert_not_called()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.request("auth/email/verify", {"key": key})
+                self.assertIn(response.status_code, (200, 401))
+                self.assertTrue(EmailAddress.objects.get(user=user).verified)
+                client_class.assert_not_called()
+                self.assertFalse(workspace.exists())
+
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(
+                [(call.kwargs["path"], call.kwargs["name"]) for call in client.api2.call_args_list],
+                [
+                    ("/home/sc4agha6919/www", "users"),
+                    ("/home/sc4agha6919/www/users", str(user.pk)),
+                ],
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                self.request("auth/email/verify", {"key": key})
+            self.assertEqual(client_class.call_count, 1)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_workspace_retry_recovers_partial_creation(self):
+        user = self.make_user(verified=False)
+        with patch("hosting.services.workspace.CPanelClient") as client_class:
+            with self.assertRaisesMessage(CommandError, "must have a verified email"):
+                call_command("provision_workspace", user.pk)
+            client_class.assert_not_called()
+
+            client = client_class.return_value.__enter__.return_value
+            created = set()
+            reject_user_directory = True
+
+            def fileman(module, operation, **params):
+                if operation == "mkdir":
+                    directory = (params["path"], params["name"])
+                    failed = directory in created or (
+                        reject_user_directory and params["name"] == str(user.pk)
+                    )
+                    if not failed:
+                        created.add(directory)
+                    rows = [{"result": 0}] if failed else [{"name": params["name"]}]
+                else:
+                    rows = [
+                        {"file": name, "type": "dir"}
+                        for parent, name in created if parent == params["dir"]
+                    ]
+                return {"cpanelresult": {"event": {"result": 1}, "data": rows}}
+
+            client.api2.side_effect = fileman
+            with self.assertLogs("hosting.signals", level="ERROR"):
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.request("auth/login", {"email": user.email, "password": PASSWORD})
+                    response = self.request("auth/email/verify", {"key": self.email_key("verify-email")})
+                    self.assertIn(response.status_code, (200, 401))
+
+            workspace = ("/home/sc4agha6919/www/users", str(user.pk))
+            self.assertIn(("/home/sc4agha6919/www", "users"), created)
+            self.assertNotIn(workspace, created)
+            self.assertTrue(EmailAddress.objects.get(user=user).verified)
+
+            reject_user_directory = False
+            call_command("provision_workspace", user.pk, stdout=StringIO())
+            self.assertIn(workspace, created)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_local_workspace_failure_does_not_prevent_cpanel_provisioning(self):
+        user = self.make_user()
+        with TemporaryDirectory() as temporary_root:
+            blocked_root = Path(temporary_root) / "users"
+            blocked_root.touch()
+            with (
+                self.settings(LOCAL_WORKSPACE_ROOT=str(blocked_root)),
+                patch("hosting.services.workspace.provision_cpanel_workspace") as provision,
+            ):
+                with self.assertRaisesMessage(CommandError, "Local workspace"):
+                    call_command("provision_workspace", user.pk)
+                provision.assert_called_once_with(user.pk, None)
+
     def test_unverified_email_cannot_log_in(self):
         self.make_user(verified=False)
         response = self.request("auth/login", {"email": "member@example.com", "password": PASSWORD})
@@ -188,6 +304,7 @@ class AuthenticationTests(TestCase):
             response = self.client.get("/api/auth/options")
             self.assertEqual(response.json()["providers"], {"google": False, "github": False})
 
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
     def test_google_and_github_oauth_redirect_and_callback(self):
         for provider, adapter in (
             ("google", "allauth.socialaccount.providers.google.views.GoogleOAuth2Adapter.complete_login"),
@@ -215,8 +332,14 @@ class AuthenticationTests(TestCase):
                     login.provider = get_adapter(request).get_provider(request, provider)
                     return login
 
-                with patch("allauth.socialaccount.providers.oauth2.client.OAuth2Client.get_access_token", return_value={"access_token": "mock-token"}), patch(adapter, side_effect=complete_login):
+                with (
+                    patch("allauth.socialaccount.providers.oauth2.client.OAuth2Client.get_access_token", return_value={"access_token": "mock-token"}),
+                    patch(adapter, side_effect=complete_login),
+                    patch("hosting.signals.provision_workspace") as provision,
+                    self.captureOnCommitCallbacks(execute=True),
+                ):
                     callback = client.get(f"/accounts/{provider}/login/callback/", {"code": "mock-code", "state": query["state"][0]}, HTTP_X_FORWARDED_HOST="127.0.0.1:3000")
+                provision.assert_called_once_with(get_user_model().objects.get(email=email).pk)
                 self.assertEqual(callback.status_code, 302, callback.content)
                 self.assertEqual(callback.url, "http://127.0.0.1:3000/auth/callback")
                 self.assertTrue(client.get(AUTH + "auth/session").json()["meta"]["is_authenticated"])

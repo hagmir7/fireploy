@@ -1,6 +1,12 @@
 from rest_framework import serializers
+from .models import Deployment, Item, Project, Technology, Template, TemplateCategory
+import re
+import zipfile
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
 
-from .models import Item
+MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
+GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
 
 
 class ItemSerializer(serializers.ModelSerializer):
@@ -80,3 +86,133 @@ class DomainCreateSerializer(serializers.Serializer):
         if bool(attrs.get("ftp_user")) != bool(attrs.get("ftp_password")):
             raise serializers.ValidationError("Provide both FTP user and password or neither.")
         return attrs
+
+
+
+class TemplateCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TemplateCategory
+        fields = ["id", "name", "description", "icon"]
+
+
+class TechnologySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Technology
+        fields = ["id", "name", "description"]
+
+
+class TemplateSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    technology_name = serializers.CharField(source="technology.name", read_only=True)
+
+    class Meta:
+        model = Template
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "technology",
+            "technology_name",
+            "name",
+            "icon",
+            "description",
+        ]
+
+
+
+def _check_archive(archive, required_files):
+    if archive.size > MAX_ARCHIVE_SIZE:
+        raise serializers.ValidationError("Archive is larger than 100 MB.")
+    if not zipfile.is_zipfile(archive):
+        raise serializers.ValidationError("Not a valid .zip file.")
+    archive.seek(0)
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+    archive.seek(0)
+
+    for name in names:  # zip-slip protection
+        parts = PurePosixPath(name).parts
+        if name.startswith("/") or ".." in parts:
+            raise serializers.ValidationError("Archive contains unsafe paths.")
+
+    present = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        present.add("/".join(parts))
+        present.add("/".join(parts[1:]))  # allow one wrapping folder
+    missing = [f for f in required_files if f not in present]
+    if missing:
+        raise serializers.ValidationError(
+            f"Missing files required by this template: {', '.join(missing)}."
+        )
+
+
+def _check_git_url(url):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise serializers.ValidationError({"git_url": "Only https:// URLs are allowed."})
+    if parsed.username or parsed.password:
+        raise serializers.ValidationError({"git_url": "Do not put credentials in the URL."})
+    if any(c.isspace() for c in url):
+        raise serializers.ValidationError({"git_url": "Invalid URL."})
+
+
+class ProjectSerializer(serializers.ModelSerializer):
+    technology_name = serializers.CharField(source="technology.name", read_only=True)
+    template_name = serializers.CharField(source="template.name", read_only=True)
+
+    class Meta:
+        model = Project
+        fields = [
+            "id", "name", "technology", "technology_name",
+            "template", "template_name",
+            "source_type", "source_archive", "git_url", "git_branch",
+            "domain", "docroot", "status", "created_at", "updated_at",
+        ]
+        read_only_fields = ["status", "created_at", "updated_at"]
+        extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def validate(self, attrs):
+        def get(key):
+            return attrs.get(key, getattr(self.instance, key, None))
+
+        template = get("template")
+        config = getattr(template, "deploy_config", None)
+        if config is None:
+            raise serializers.ValidationError(
+                {"template": "This template has no deploy configuration yet."}
+            )
+
+        source_type = get("source_type")
+        if source_type == Project.Source.GIT:
+            if not get("git_url"):
+                raise serializers.ValidationError({"git_url": "Required for Git imports."})
+            _check_git_url(get("git_url"))
+            branch = get("git_branch") or "main"
+            if not GIT_BRANCH_RE.match(branch):
+                raise serializers.ValidationError({"git_branch": "Invalid branch name."})
+            attrs["git_branch"] = branch
+            attrs["source_archive"] = None
+        else:
+            archive = attrs.get("source_archive")
+            if archive is None and not (self.instance and self.instance.source_archive):
+                raise serializers.ValidationError({"source_archive": "Upload a .zip file."})
+            if archive is not None:
+                _check_archive(archive, config.required_files)
+            attrs["git_url"] = ""
+        return attrs
+
+
+class DeploymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Deployment
+        fields = ["id", "project", "status", "logs", "source_ref", "config_snapshot", "date"]
+        read_only_fields = ["status", "logs", "source_ref", "config_snapshot", "date"]
+
+    def validate_project(self, project):
+        user = self.context["request"].user
+        if project.owner_id != user.id and not user.is_staff:
+            raise serializers.ValidationError("Project not found.")
+        if not hasattr(project.template, "deploy_config"):
+            raise serializers.ValidationError("The project's template has no deploy configuration.")
+        return project

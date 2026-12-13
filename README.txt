@@ -418,6 +418,22 @@ source control. requirements.txt includes requests and beautifulsoup4 for the
 existing cPanel client. No database migrations are required for these endpoints.
 Validation uses mocked cPanel calls; live account connectivity is not verified.
 
+Verified account workspaces
+---------------------------
+Verified accounts receive an empty workspace at
+/home/sc4agha6919/www/users/<user-id>/ on the cPanel host. Set
+LOCAL_WORKSPACE_ROOT to also create the user directory locally for testing.
+See AUTH_SETUP.txt for setup and the provision_workspace retry command.
+
+Hosting catalog and project database
+------------------------------------
+Run manage.py migrate to apply the catalog, project, deployment, and domain
+models. Project and deployment records in the current API use
+main_hosting_project and main_hosting_deployment. Older main_project and
+main_deployment tables are preserved separately, and their rows are not imported
+by this migration. The deployment endpoint saves pending requests. The deployment
+worker and per-user domain endpoints are still under development.
+
 DNS Zone Editor API (staff only)
 --------------------------------
 Uses the same private CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD as

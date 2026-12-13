@@ -98,6 +98,35 @@ Use the SMTP service's supported credentials and verified sender. Restart the
 backend after changing its environment. In production FRONTEND_URL must use
 your public HTTPS frontend origin.
 
+Verified account workspaces
+---------------------------
+After email verification, Fireploy creates an empty workspace directory on the
+cPanel host:
+
+  /home/sc4agha6919/www/users/<user-id>/
+
+The path uses the Django user ID. Signups with an email already verified by
+Google or GitHub also receive a workspace. Configure CPANEL_BASE_URL,
+CPANEL_USERNAME=sc4agha6919 and CPANEL_PASSWORD in backend/.env. The cPanel
+account needs File Manager access and write access under its www directory.
+
+To also create the user directory locally for testing, set
+LOCAL_WORKSPACE_ROOT=/home/sc4agha6919/www/users in backend/.env. The Django
+process needs write access to that directory. On Linux, if the parent is
+root-owned and Django runs as your user, create the writable directory once:
+
+  sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" /home/sc4agha6919/www/users
+
+Leave LOCAL_WORKSPACE_ROOT empty to disable the local copy. The backend tries
+both configured destinations independently and logs failures with the user ID.
+Email verification stays successful. To repair a partial workspace or provision
+an existing verified account, run this command with the user's ID:
+
+  backend/venv/bin/python backend/manage.py provision_workspace <user-id>
+
+On Windows use backend\venv\Scripts\python.exe. The command can be repeated
+safely and preserves existing directory contents.
+
 Google
 ------
 Create an OAuth client of type Web application in Google Cloud / Google Auth

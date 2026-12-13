@@ -6,3 +6,6 @@ class HostingConfig(AppConfig):
     name = "hosting"
     # Preserve existing migration records, content types, permissions and table names.
     label = "main"
+
+    def ready(self):
+        from . import signals  # noqa: F401

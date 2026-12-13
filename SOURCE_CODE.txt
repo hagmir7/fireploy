@@ -5,7 +5,8 @@ Read AGENTS.md before making changes and keep it current in every task.
 README.txt supplies setup commands; AUTH_SETUP.txt covers account configuration.
 The hosting frontend supports service previews and device-local project drafts.
 Staff manage real domains, subdomains, DNS and MySQL through a shared cPanel account.
-Application deployment is not implemented; drafts remain device-local.
+Verified accounts receive a user-ID workspace directory on cPanel and optionally on the local test machine.
+Deployment requests are recorded as pending; no deployment worker is wired to the API. Dashboard drafts remain device-local.
 English has no public prefix; Arabic, French and Spanish use /ar, /fr and /es.
 Pages and the root layout are under frontend/app/[locale]/.
 Local .env files, dependencies, SQLite and build output are generated, not included.
@@ -39,7 +40,7 @@ FILE: AGENTS.md
 ````markdown
 # Fireploy project rules
 
-Last updated: 2026-12-12.
+Last updated: 2026-12-13.
 
 ## Scope and maintenance
 
@@ -55,7 +56,7 @@ Last updated: 2026-12-12.
 
 - Fireploy.com is a **free hosting platform**. Prioritize its frontend product experience: static HTML/CSS/JavaScript sites, Node.js apps (including React, Next.js and Vue.js), Laravel/WordPress backends, and MySQL/PostgreSQL databases.
 - The public homepage is the hosting product landing page, not the Django starter/API demo. Keep marketing copy, metadata, navigation and auth branding consistent in every language; do not invent uptime, customer counts, resource quotas or unsupported features.
-- The authenticated dashboard keeps device-local project drafts isolated by user ID. Staff additionally manage real domains, subdomains, DNS records and MySQL databases through the shared cPanel account. Regular users cannot access shared resources; per-user hosting ownership is not implemented. App deployment is not implemented. Keep drafts clearly separate from live resources.
+- The authenticated dashboard keeps device-local project drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. Staff additionally manage real domains, subdomains, DNS records and MySQL databases through the shared cPanel account. Regular users cannot access shared resources or manage workspace files from the dashboard. The backend has project and pending deployment record APIs. App deployment execution and per-user domain management are unfinished. Keep drafts clearly separate from live resources.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
 - `backend/`: Django project `main`, app `hosting`, SQLite development database, local Python virtual environment at `backend/venv/`.
@@ -156,6 +157,7 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - Use Django ORM and DRF serializers/ViewSets for API data. Validate inputs on the backend even when the frontend validates them.
 - Preserve the existing Django User model and user/database records. Do not replace the user model or recreate the database as a shortcut.
 - Model changes require migrations. Generate them with `manage.py makemigrations`, inspect them, include them with the change, and apply/test them as appropriate.
+- Migration `main.0002_hosting_catalog_and_projects` adds the catalog, project, deployment and domain models. The current Project and Deployment tables are `main_hosting_project` and `main_hosting_deployment` so older databases keep their separate `main_project` and `main_deployment` tables and rows. This migration does not import legacy rows into the current models.
 - SQLite is the development default. Use the MySQL configuration documented in `README.txt` when switching databases; migrations do not transfer existing SQLite data.
 - Keep `seed_demo` repeatable. It creates/fetches the `Hello from Django` sample item.
 - Keep `CorsMiddleware` before `CommonMiddleware` and preserve the allauth account middleware.
@@ -180,6 +182,8 @@ This section describes the accumulated implementation, independently of the roll
 | DNS administration | `backend/hosting/zone_views.py`, `zone_serializers.py`, `services/zone_editor.py` | Record CRUD, filters, upsert, SPF/DMARC, text export and atomic bulk editing with snapshot/serial checks and post-write verification. |
 | MySQL provisioning | `backend/hosting/mysql_views.py`, `services/mysql.py` | List databases or create a database/user with ALL PRIVILEGES. Apply provider prefixes/name limits, generate an omitted password, reject existing objects and roll back newly created objects on failure. |
 | Provider integration | `backend/hosting/services/client.py`, `domains.py`, `subdomains.py`, `exceptions.py` | Reuse the cPanel session/client and service layer; credentials remain in the server environment. Preserve settings and user-authored service code when refactoring. |
+| Verified account workspaces | `backend/hosting/signals.py`, `services/workspace.py`, `management/commands/provision_workspace.py` | After email verification or an already-verified signup commits, create the empty `/home/sc4agha6919/www/users/<user-id>/` through cPanel File Manager. An optional `LOCAL_WORKSPACE_ROOT` creates the user directory locally for testing. Attempt both destinations independently and support retry with `manage.py provision_workspace <user-id>`. |
+| Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile; show real hosting administration to staff and device-local drafts to regular users. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
 | Account and branding | `frontend/components/account-menu.jsx`, `brand-link.jsx`, `navigation.jsx` | One rounded avatar dropdown for read-only account settings/security link, language modal and CSRF-protected logout. Keep public-page language controls and localized home links. |
@@ -218,6 +222,7 @@ Hosting API reference (all routes below require staff sessions; mutations requir
 - Use server-side sessions and HTTP-only cookies. Do not store passwords, session identifiers, or OAuth secrets in browser storage or public configuration.
 - Preserve CSRF checks for every mutation, including login, signup, logout, password reset, and OAuth initiation. `frontend/lib/auth.js` obtains a fresh token from `/api/auth/options` before mutations.
 - Email verification is mandatory. Login uses email; signup does not require a username.
+- Workspace provisioning uses the existing server-only cPanel credentials for `sc4agha6919` and an optional writable local test root. Provision after verification commits and preserve successful email verification when either destination fails. With cPanel credentials and the local root unset, no directories are created.
 - Password-reset links expire after one hour and cannot be reused after a successful password change. Password changes invalidate existing sessions.
 - Keep reset responses non-disclosing for unknown email addresses. Do not automatically link existing accounts solely because provider emails match.
 - Profile access must be enforced by backend permissions, not just frontend redirects. `/api/auth/profile` is authenticated.
@@ -307,7 +312,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 
 ## Environment files and generated files
 
-- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, and server-only cPanel settings. Refer to `backend/.env.example` for exact names/defaults.
+- Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
 - Frontend keys: `NEXT_PUBLIC_API_URL` and server-only `DJANGO_API_ORIGIN`; refer to `frontend/.env.example`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
 - `backend/init_env.py` creates a random secret only when `.env` is absent. Preserve existing user values when adding missing configuration.
@@ -353,16 +358,16 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
+| 2026-12-13 | Workspace service, tests, guides, snapshot | Create only the user-ID directory on cPanel and in the optional local test root. | All 60 backend tests passed, including empty local workspaces, exact cPanel paths, and retry after partial creation. Django system and migration checks passed. |
+| 2026-12-13 | Workspace service, Django settings, tests, guides, snapshot | Added an optional local workspace root for testing alongside cPanel. Each destination is attempted independently. | All 60 backend tests passed, including creation under a temporary local root and cPanel provisioning despite a local filesystem error. Django system and migration checks passed. A read-only cPanel check found both site directories for user 2. |
+| 2026-12-13 | Account signals, cPanel workspaces, retry command, guides, snapshot | Create `website-1` and `website-2` for verified accounts on cPanel. Preserve email verification on provider failure and support safe retries for existing verified users. | Django system check and all 59 backend tests passed. Migration check detected no changes. Mocked cPanel tests verified paths, verification and OAuth triggers, and retry after partial creation. |
 | 2026-12-12 | Django auth settings, authentication tests, environment example, guides, snapshot | Disabled only failed-login lockouts when DEBUG=True, preserving production defaults/messages and all other rate limits; development ignores existing failed-login cache entries. | Django system check and all 57 backend tests passed, including repeated invalid development attempts followed by correct login, production lockout enforcement, and switching to development without flushing the existing lockout cache. |
 | 2026-12-12 | `AGENTS.md`, generated source snapshot | Audited and consolidated accumulated changes into a maintained implementation/file map and complete hosting API reference; recorded dependency versions, launcher port checks, feature boundaries and all backend test modules alongside existing dashboard/account/DNS layout rules. | Documentation-only review against current source, route declarations, dependency manifests and referenced paths; verified source-snapshot consistency and whitespace. No application tests rerun for this prose-only update. |
 | 2026-12-12 | Dashboard account dropdown/avatar, settings/language dialogs, navigation/logout, four-language copy, guides, snapshot | Replaced separate dashboard language/Sign out controls with one rounded shadcn account menu; added read-only account details/security link and an Apply/Cancel language modal with URL preservation. | ESLint, 5 frontend tests and production build passed. Mocked browser checks passed in four languages at 390/1440px for keyboard settings/focus return, localized reset links, language apply/cancel and query/hash preservation, RTL, CSRF logout failure/retry, and retained public language controls. English desktop menu/Arabic mobile modal visually reviewed. |
 | 2026-12-12 | DNS edit/create form, shared dialog width constraints, long-value previews, four-language hints, guides, snapshot | Redesigned DNS forms with a wider desktop dialog, responsive fields, wrapping fixed-sizing TXT/DKIM textarea, compact TTL block and clear actions; constrained form/fieldset widths and clamped table previews without truncating actual record data. | ESLint, 5 frontend tests and production build passed. Mocked browser tests covered 4KB+ DKIM values in four languages at 320/390/560/1440px, no horizontal overflow, reachable actions at short viewport heights, unchanged TXT payload/snapshot on save, and full hosting workflow regression; English desktop/Arabic mobile screenshots reviewed. |
 | 2026-12-12 | Shared brand link, sidebar/top navigation, guide, snapshot | Removed the duplicate Hosting console brand block; one Fireploy logo appears in the desktop sidebar or mobile top bar, with localized home links. | ESLint and production build passed; mocked browser checks verified one visible logo on dashboard/public home in four languages at 390/1440px, correct logo placement/localized URLs, no duplicate console brand and no overflow. English desktop screenshot reviewed. |
 | 2026-12-12 | Shared resource Panel header, typography/spacing rules, guide, snapshot | Removed shadcn default excess bottom padding, tightened header gaps, reduced icon box to 32px and clarified title/description hierarchy across domain/subdomain/DNS/MySQL panels. | ESLint and production build passed. Mocked browser checks across all four panels/languages at 390/1440px confirmed computed 12px vertical padding, 16/18px titles, 14px/20px description typography, 32px icons, no overflow and working create dialogs; English desktop screenshot reviewed. |
-| 2026-12-12 | Dashboard sidebar, content/top-nav offsets, panel/table/draft spacing, guide, snapshot | Made the desktop sidebar fixed and viewport-height with a bottom account footer and independent nav scrolling; reduced outer/panel/table spacing and retained flow navigation on mobile with logical RTL offsets. | ESLint and production build passed. Mocked browser checks in four languages at 390/1024/1440px verified 224px fixed/full-height sidebar, footer anchoring, scroll persistence, non-overlapping content, mobile flow, no overflow, navigation and modal layering. English/Arabic desktop screenshots visually reviewed. |
-| 2026-12-12 | Dashboard header, workspace spacing, guide, source snapshot | Replaced the tall introduction/account strip with a compact title and Sign out row; removed duplicate label/description/email/home controls and reduced workspace spacing. | ESLint and production build passed. Mocked browser checks passed in four languages at 390/1440px: header at most 56px tall, removed content absent, sidebar email retained, no overflow, and localized logout with CSRF. |
-| 2026-12-12 | shadcn setup/dependencies, dashboard shell/tables/dialogs, UI primitives, theme, four-language copy, guides, snapshot | Installed official shadcn/ui JavaScript primitives and replaced resource card lists/open forms with searchable tables, compact toolbars and create/edit dialogs; added Radix confirmation/focus handling, Lucide icons and semantic theme tokens while preserving staff/resource workflows and local drafts. | ESLint, 5 frontend tests, production build and dependency-tree validation passed. Mocked browser checks passed in four languages at 390/1440px for tables/forms, RTL portals, focus containment, confirmation/Escape, compact sizing, resource writes, DNS snapshots/conflicts/export, transient credentials and draft persistence; landing/draft regression checks passed. English desktop/Arabic mobile screenshots reviewed. No live provider changes. |
-| 2026-12-12 | Dashboard shell, management panels/forms, draft action, styling rules, guide, source snapshot | Refined dashboard hierarchy and panel surfaces, expanded content width and typography, and reduced action buttons to compact widths/32px desktop heights while retaining 40px mobile targets. | ESLint, 5 frontend tests and production build passed; mocked browser checks across four languages at 390/1440px covered resource workflows, no overflow, 15px resource names and compact button dimensions; English desktop/Arabic mobile visually reviewed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -466,6 +471,35 @@ For actual delivery, configure these backend/.env values:
 Use the SMTP service's supported credentials and verified sender. Restart the
 backend after changing its environment. In production FRONTEND_URL must use
 your public HTTPS frontend origin.
+
+Verified account workspaces
+---------------------------
+After email verification, Fireploy creates an empty workspace directory on the
+cPanel host:
+
+  /home/sc4agha6919/www/users/<user-id>/
+
+The path uses the Django user ID. Signups with an email already verified by
+Google or GitHub also receive a workspace. Configure CPANEL_BASE_URL,
+CPANEL_USERNAME=sc4agha6919 and CPANEL_PASSWORD in backend/.env. The cPanel
+account needs File Manager access and write access under its www directory.
+
+To also create the user directory locally for testing, set
+LOCAL_WORKSPACE_ROOT=/home/sc4agha6919/www/users in backend/.env. The Django
+process needs write access to that directory. On Linux, if the parent is
+root-owned and Django runs as your user, create the writable directory once:
+
+  sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" /home/sc4agha6919/www/users
+
+Leave LOCAL_WORKSPACE_ROOT empty to disable the local copy. The backend tries
+both configured destinations independently and logs failures with the user ID.
+Email verification stays successful. To repair a partial workspace or provision
+an existing verified account, run this command with the user's ID:
+
+  backend/venv/bin/python backend/manage.py provision_workspace <user-id>
+
+On Windows use backend\venv\Scripts\python.exe. The command can be repeated
+safely and preserves existing directory contents.
 
 Google
 ------
@@ -1052,6 +1086,22 @@ source control. requirements.txt includes requests and beautifulsoup4 for the
 existing cPanel client. No database migrations are required for these endpoints.
 Validation uses mocked cPanel calls; live account connectivity is not verified.
 
+Verified account workspaces
+---------------------------
+Verified accounts receive an empty workspace at
+/home/sc4agha6919/www/users/<user-id>/ on the cPanel host. Set
+LOCAL_WORKSPACE_ROOT to also create the user directory locally for testing.
+See AUTH_SETUP.txt for setup and the provision_workspace retry command.
+
+Hosting catalog and project database
+------------------------------------
+Run manage.py migrate to apply the catalog, project, deployment, and domain
+models. Project and deployment records in the current API use
+main_hosting_project and main_hosting_deployment. Older main_project and
+main_deployment tables are preserved separately, and their rows are not imported
+by this migration. The deployment endpoint saves pending requests. The deployment
+worker and per-user domain endpoints are still under development.
+
 DNS Zone Editor API (staff only)
 --------------------------------
 Uses the same private CPANEL_BASE_URL, CPANEL_USERNAME and CPANEL_PASSWORD as
@@ -1260,10 +1310,12 @@ EMAIL_PORT=587
 EMAIL_HOST_USER=
 EMAIL_HOST_PASSWORD=
 EMAIL_USE_TLS=True
-# Shared cPanel account; subdomain endpoints require a staff session.
+# Shared cPanel account. Verified-email workspaces use the sc4agha6919 account.
 CPANEL_BASE_URL=https://vacca.o2switch.net:2083
 CPANEL_USERNAME=
 CPANEL_PASSWORD=
+# Optional local copy for development. The Django process must be able to write here.
+LOCAL_WORKSPACE_ROOT=
 ```
 
 FILE: backend/hosting/__init__.py
@@ -1294,9 +1346,40 @@ FILE: backend/hosting/admin.py
 ```python
 from django.contrib import admin
 
-from .models import Item
 
+
+
+from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
+
+admin.site.register(TemplateCategory)
+admin.site.register(Technology)
 admin.site.register(Item)
+
+
+@admin.register(Project)
+class ProjectAdmin(admin.ModelAdmin):
+    list_display = ("name", "owner", "technology", "template", "domain", "status")
+    list_filter = ("status", "technology")
+    search_fields = ("name", "domain")
+
+
+@admin.register(Deployment)
+class DeploymentAdmin(admin.ModelAdmin):
+    list_display = ("project", "status", "date")
+    list_filter = ("status",)
+
+
+class DeployConfigInline(admin.StackedInline):
+    model = DeployConfig
+    can_delete = False
+
+
+@admin.register(Template)
+class TemplateAdmin(admin.ModelAdmin):
+    list_display = ("name", "category", "technology")
+    list_filter = ("category", "technology")
+    search_fields = ("name",)
+    inlines = [DeployConfigInline]
 ```
 
 FILE: backend/hosting/apps.py
@@ -1309,6 +1392,9 @@ class HostingConfig(AppConfig):
     name = "hosting"
     # Preserve existing migration records, content types, permissions and table names.
     label = "main"
+
+    def ready(self):
+        from . import signals  # noqa: F401
 ```
 
 FILE: backend/hosting/auth_views.py
@@ -1342,6 +1428,168 @@ def auth_options(request):
 @permission_classes([IsAuthenticated])
 def profile(request):
     return Response({"id": request.user.pk, "email": request.user.email, "is_staff": request.user.is_staff})
+```
+
+FILE: backend/hosting/deploy.py
+```python
+import logging
+import os
+import shlex
+import subprocess
+import tempfile
+import zipfile
+from datetime import timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+
+from . import workspace
+from .domain_config import render_htaccess, write_htaccess
+from .models import Deployment, DomainConfig, Project
+
+logger = logging.getLogger(__name__)
+
+STEP_TIMEOUT = 600
+MAX_LOG_CHARS = 200_000
+STALE_AFTER = timedelta(hours=1)  # a "running" deployment older than this is considered dead
+
+# Only these variables reach tenant-controlled commands (never the Django secrets).
+SAFE_ENV_KEYS = (
+    "PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+)
+
+class DeployError(Exception):
+    pass
+
+
+def _clean_env(extra=None) -> dict:
+    env = {k: os.environ[k] for k in SAFE_ENV_KEYS if k in os.environ}
+    env.update(extra or {})
+    return env
+
+
+def _log(deployment, text):
+    logs = deployment.logs + text.rstrip() + "\n"
+    if len(logs) > MAX_LOG_CHARS:  # keep the tail: the final error is what matters
+        logs = "[earlier log truncated]\n" + logs[-MAX_LOG_CHARS:]
+    deployment.logs = logs
+    deployment.save(update_fields=["logs"])
+
+
+def _run(deployment, args, cwd, env):
+    _log(deployment, f"$ {' '.join(args)}")
+    try:
+        proc = subprocess.run(  # no shell: commands cannot chain or inject
+            args, cwd=cwd, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        raise DeployError(f"Timed out: {' '.join(args)}")
+    except FileNotFoundError:
+        raise DeployError(f"Command not found: {args[0]}")
+    _log(deployment, (proc.stdout + proc.stderr)[-20_000:])
+    if proc.returncode != 0:
+        raise DeployError(f"Command failed ({proc.returncode}): {' '.join(args)}")
+    return proc
+
+
+def fetch_source(deployment, dest: Path) -> str:
+    project = deployment.project
+    if project.source_type == "git":
+        env = _clean_env({"GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"})
+        _run(
+            deployment,
+            ["git", "clone", "--depth", "1", "--branch", project.git_branch,
+             "--", project.git_url, str(dest)],
+            cwd=None, env=env,
+        )
+        sha = _run(deployment, ["git", "rev-parse", "HEAD"], cwd=dest, env=env)
+        return sha.stdout.strip()
+
+    dest.mkdir(parents=True)
+    limit = settings.WORKSPACE_MAX_MB * 1024 * 1024
+    with zipfile.ZipFile(project.source_archive.path) as zf:
+        if sum(i.file_size for i in zf.infolist()) > limit:
+            raise DeployError("Archive is too large once extracted.")
+        zf.extractall(dest)  # paths were checked at upload time
+
+    entries = list(dest.iterdir())
+    if len(entries) == 1 and entries[0].is_dir():  # unwrap single top folder
+        inner = entries[0].rename(dest.parent / "_unwrapped")
+        for item in inner.iterdir():
+            item.rename(dest / item.name)
+        inner.rmdir()
+    return ""
+
+
+def run_deployment(deployment: Deployment):
+    cfg = deployment.config_snapshot
+    project = deployment.project
+
+    busy = (
+        Deployment.objects.filter(
+            project=project,
+            status=Deployment.Status.RUNNING,
+            date__gte=timezone.now() - STALE_AFTER,
+        )
+        .exclude(pk=deployment.pk)
+        .exists()
+    )
+    if busy:
+        _log(deployment, "ERROR: another deployment of this project is still running.")
+        deployment.status = Deployment.Status.FAILED
+        deployment.save(update_fields=["status"])
+        return
+
+    deployment.status = Deployment.Status.RUNNING
+    deployment.save(update_fields=["status"])
+    try:
+        if not getattr(settings, "LOCAL_WORKSPACE_ROOT", ""):
+            raise DeployError("Publishing is not configured on this server.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            deployment.source_ref = fetch_source(deployment, src)
+
+            missing = [f for f in cfg.get("required_files", []) if not (src / f).exists()]
+            if missing:
+                raise DeployError(f"Missing required files: {', '.join(missing)}")
+
+            env = _clean_env(cfg.get("env_defaults"))
+            for step in ("install_commands", "build_commands", "post_deploy_commands"):
+                for command in cfg.get(step, []):
+                    _run(deployment, shlex.split(command), cwd=src, env=env)
+
+            workspace.reject_symlinks(src)
+            workspace.publish(
+                src, project, preserve=[".env", *cfg.get("writable_paths", [])]
+            )
+            _log(deployment, f"Published to {project.workspace_rel}")
+
+            domain = project.domains.first()
+            if domain:
+                served = project.served_path
+                if served.is_dir():
+                    domain_cfg, _ = DomainConfig.objects.get_or_create(domain=domain)
+                    write_htaccess(served, render_htaccess(domain, domain_cfg))
+                else:
+                    _log(deployment, "Served folder not found; domain settings skipped.")
+
+        deployment.status = Deployment.Status.SUCCESS
+        project.status = Project.Status.ACTIVE
+        project.save(update_fields=["status"])
+    except (DeployError, workspace.WorkspaceError) as exc:
+        _log(deployment, f"ERROR: {exc}")
+        deployment.status = Deployment.Status.FAILED
+    except (OSError, zipfile.BadZipFile):
+        logger.exception("Deployment %s: filesystem error", deployment.pk)
+        _log(deployment, "ERROR: filesystem error while deploying.")
+        deployment.status = Deployment.Status.FAILED
+    except Exception:
+        logger.exception("Deployment %s crashed", deployment.pk)
+        _log(deployment, "ERROR: unexpected internal error.")
+        deployment.status = Deployment.Status.FAILED
+    deployment.save()
 ```
 
 FILE: backend/hosting/exceptions.py
@@ -1380,6 +1628,33 @@ FILE: backend/hosting/management/__init__.py
 
 FILE: backend/hosting/management/commands/__init__.py
 ```python
+```
+
+FILE: backend/hosting/management/commands/provision_workspace.py
+```python
+from allauth.account.models import EmailAddress
+from django.core.management.base import BaseCommand, CommandError
+
+from ...services.workspace import WorkspaceProvisioningError, provision_workspace
+
+
+class Command(BaseCommand):
+    help = "Create or repair the workspace for a user with a verified email."
+
+    def add_arguments(self, parser):
+        parser.add_argument("user_id", type=int)
+
+    def handle(self, *args, user_id, **options):
+        if not EmailAddress.objects.filter(user_id=user_id, verified=True).exists():
+            raise CommandError("The user must have a verified email address.")
+        try:
+            locations = provision_workspace(user_id)
+        except WorkspaceProvisioningError as exc:
+            raise CommandError(str(exc)) from exc
+        if not locations:
+            raise CommandError("Configure cPanel credentials or LOCAL_WORKSPACE_ROOT.")
+        for location in locations:
+            self.stdout.write(self.style.SUCCESS(f"Workspace ready at {location}"))
 ```
 
 FILE: backend/hosting/management/commands/seed_demo.py
@@ -1431,13 +1706,188 @@ class Migration(migrations.Migration):
     ]
 ```
 
+FILE: backend/hosting/migrations/0002_hosting_catalog_and_projects.py
+```python
+# Generated by Django 5.2.20 on 2026-12-13 12:24
+
+import django.core.validators
+import django.db.models.deletion
+import hosting.models
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('main', '0001_initial'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name='Technology',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('name', models.CharField(max_length=100, unique=True)),
+                ('description', models.TextField(blank=True)),
+            ],
+            options={
+                'verbose_name_plural': 'technologies',
+                'ordering': ['name'],
+            },
+        ),
+        migrations.CreateModel(
+            name='TemplateCategory',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('name', models.CharField(max_length=100, unique=True)),
+                ('description', models.TextField(blank=True)),
+                ('icon', models.CharField(blank=True, max_length=255)),
+            ],
+            options={
+                'verbose_name_plural': 'template categories',
+                'ordering': ['name'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Domain',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('kind', models.CharField(choices=[('addon', 'Addon domain'), ('subdomain', 'Subdomain')], default='addon', max_length=10)),
+                ('name', models.CharField(max_length=253, unique=True)),
+                ('docroot', models.CharField(max_length=255)),
+                ('status', models.CharField(choices=[('pending', 'Awaiting DNS verification'), ('provisioning', 'Provisioning'), ('active', 'Active'), ('failed', 'Failed')], default='pending', max_length=15)),
+                ('verification_token', models.CharField(default=hosting.models._new_token, editable=False, max_length=64)),
+                ('verified_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('owner', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='domains', to=settings.AUTH_USER_MODEL)),
+                ('parent', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='subdomains', to='main.domain')),
+            ],
+            options={
+                'ordering': ['name'],
+            },
+        ),
+        migrations.CreateModel(
+            name='DomainConfig',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('force_https', models.BooleanField(default=True)),
+                ('www_redirect', models.CharField(choices=[('keep', 'Keep as requested'), ('to_www', 'Redirect to www'), ('to_root', 'Redirect www to root')], default='keep', max_length=10)),
+                ('redirect_url', models.URLField(blank=True, max_length=500)),
+                ('php_version', models.CharField(blank=True, max_length=10)),
+                ('domain', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='config', to='main.domain')),
+            ],
+        ),
+        migrations.CreateModel(
+            name='Project',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('name', models.CharField(max_length=150)),
+                ('slug', models.SlugField(editable=False, max_length=63)),
+                ('domain', models.CharField(blank=True, max_length=253)),
+                ('docroot', models.CharField(blank=True, max_length=255)),
+                ('status', models.CharField(choices=[('draft', 'Draft'), ('active', 'Active'), ('archived', 'Archived')], default='draft', max_length=20)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('source_type', models.CharField(choices=[('upload', 'Upload'), ('git', 'Git repository')], default='upload', max_length=10)),
+                ('source_archive', models.FileField(blank=True, null=True, upload_to='project_uploads/%Y/%m/', validators=[django.core.validators.FileExtensionValidator(['zip'])])),
+                ('git_url', models.URLField(blank=True, max_length=500)),
+                ('git_branch', models.CharField(blank=True, default='main', max_length=100)),
+                ('owner', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='projects', to=settings.AUTH_USER_MODEL)),
+                ('technology', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='projects', to='main.technology')),
+            ],
+            options={
+                'db_table': 'main_hosting_project',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.AddField(
+            model_name='domain',
+            name='project',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='domains', to='main.project'),
+        ),
+        migrations.CreateModel(
+            name='Deployment',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('status', models.CharField(choices=[('pending', 'Pending'), ('running', 'Running'), ('success', 'Success'), ('failed', 'Failed')], default='pending', max_length=20)),
+                ('logs', models.TextField(blank=True)),
+                ('date', models.DateTimeField(auto_now_add=True)),
+                ('source_ref', models.CharField(blank=True, max_length=64)),
+                ('config_snapshot', models.JSONField(blank=True, default=dict)),
+                ('project', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='deployments', to='main.project')),
+            ],
+            options={
+                'db_table': 'main_hosting_deployment',
+                'ordering': ['-date'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Template',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('name', models.CharField(max_length=100, unique=True)),
+                ('icon', models.CharField(blank=True, max_length=255)),
+                ('description', models.TextField(blank=True)),
+                ('technology', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='templates', to='main.technology')),
+                ('category', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='templates', to='main.templatecategory')),
+            ],
+            options={
+                'ordering': ['name'],
+            },
+        ),
+        migrations.AddField(
+            model_name='project',
+            name='template',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='projects', to='main.template'),
+        ),
+        migrations.CreateModel(
+            name='DeployConfig',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('runtime_version', models.CharField(blank=True, max_length=20)),
+                ('document_root', models.CharField(blank=True, help_text='Folder inside the project served by the domain ("public" for Laravel).', max_length=255)),
+                ('entry_point', models.CharField(blank=True, help_text='Python/Node apps: "passenger_wsgi.py", "server.js"...', max_length=255)),
+                ('required_files', models.JSONField(blank=True, default=list, help_text='Files that must exist in the source, e.g. ["artisan", "composer.json"].', validators=[hosting.models.validate_str_list])),
+                ('install_commands', models.JSONField(blank=True, default=list, validators=[hosting.models.validate_str_list])),
+                ('build_commands', models.JSONField(blank=True, default=list, validators=[hosting.models.validate_str_list])),
+                ('post_deploy_commands', models.JSONField(blank=True, default=list, validators=[hosting.models.validate_str_list])),
+                ('env_defaults', models.JSONField(blank=True, default=dict, validators=[hosting.models.validate_str_dict])),
+                ('writable_paths', models.JSONField(blank=True, default=list, validators=[hosting.models.validate_str_list])),
+                ('health_check_path', models.CharField(blank=True, max_length=255)),
+                ('template', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='deploy_config', to='main.template')),
+            ],
+        ),
+        migrations.AddConstraint(
+            model_name='project',
+            constraint=models.UniqueConstraint(fields=('owner', 'name'), name='unique_project_name_per_owner'),
+        ),
+        migrations.AddConstraint(
+            model_name='project',
+            constraint=models.UniqueConstraint(fields=('owner', 'slug'), name='unique_project_slug_per_owner'),
+        ),
+    ]
+```
+
 FILE: backend/hosting/migrations/__init__.py
 ```python
 ```
 
 FILE: backend/hosting/models.py
 ```python
+import secrets
+from pathlib import PurePosixPath
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
 from django.db import models
+from django.utils.text import slugify
+
+from .services.workspace import project_rel
+from .workspace import project_local_path
 
 
 class Item(models.Model):
@@ -1450,6 +1900,277 @@ class Item(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class TemplateCategory(models.Model):
+    """Backend, Frontend, Database..."""
+
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    icon = models.CharField(max_length=255, blank=True)  # icon name or URL
+
+    class Meta:
+        verbose_name_plural = "template categories"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Technology(models.Model):
+    """PHP, Python, Node.js..."""
+
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name_plural = "technologies"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Template(models.Model):
+    """Laravel, Flask, Next.js, React..."""
+
+    category = models.ForeignKey(TemplateCategory, on_delete=models.PROTECT, related_name="templates")
+    technology = models.ForeignKey(Technology, on_delete=models.PROTECT, related_name="templates")
+    name = models.CharField(max_length=100, unique=True)
+    icon = models.CharField(max_length=255, blank=True)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Project(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        ACTIVE = "active", "Active"
+        ARCHIVED = "archived", "Archived"
+
+    class Source(models.TextChoices):
+        UPLOAD = "upload", "Upload"
+        GIT = "git", "Git repository"
+
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="projects")
+    technology = models.ForeignKey(Technology, on_delete=models.PROTECT, related_name="projects")
+    template = models.ForeignKey(
+        Template,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="projects",
+    )
+    name = models.CharField(max_length=150)
+    slug = models.SlugField(max_length=63, editable=False)
+    domain = models.CharField(max_length=253, blank=True)
+    docroot = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    source_type = models.CharField(max_length=10, choices=Source.choices, default=Source.UPLOAD)
+    source_archive = models.FileField(
+        upload_to="project_uploads/%Y/%m/",
+        null=True, blank=True,
+        validators=[FileExtensionValidator(["zip"])],
+    )
+    git_url = models.URLField(max_length=500, blank=True)
+    git_branch = models.CharField(max_length=100, blank=True, default="main")
+
+    @property
+    def workspace_rel(self) -> str:
+        """Project directory relative to the cPanel account home."""
+        return project_rel(self.owner_id, self.slug)
+
+    @property
+    def workspace_path(self):
+        """Local filesystem path under LOCAL_WORKSPACE_ROOT."""
+        return project_local_path(self.owner_id, self.slug)
+
+    @property
+    def served_path(self):
+        config = getattr(self.template, "deploy_config", None)
+        root = PurePosixPath(config.document_root if config else "")
+        if root.is_absolute() or ".." in root.parts:
+            raise ValidationError("The document root must stay inside the project.")
+        return self.workspace_path.joinpath(*root.parts)
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            name = slugify(self.name).replace("_", "-").strip("-")[:46].rstrip("-")
+            self.slug = f"{name or 'project'}-{secrets.token_hex(8)}"
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        db_table = "main_hosting_project"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "name"], name="unique_project_name_per_owner"
+            ),
+            models.UniqueConstraint(
+                fields=["owner", "slug"], name="unique_project_slug_per_owner"
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Deployment(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        SUCCESS = "success", "Success"
+        FAILED = "failed", "Failed"
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="deployments")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    logs = models.TextField(blank=True)
+    date = models.DateTimeField(auto_now_add=True)
+    source_ref = models.CharField(max_length=64, blank=True)  # git commit SHA
+    config_snapshot = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "main_hosting_deployment"
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"{self.project} @ {self.date:%Y-%m-%d %H:%M}"
+
+
+
+
+
+
+
+def validate_str_list(value):
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) and v.strip() for v in value
+    ):
+        raise ValidationError("Must be a list of non-empty strings.")
+
+
+def validate_str_dict(value):
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+        raise ValidationError("Must be an object of string keys and string values.")
+
+
+class DeployConfig(models.Model):
+    """How to deploy a template. Exactly one per template."""
+
+    template = models.OneToOneField(
+        Template, on_delete=models.CASCADE, related_name="deploy_config"
+    )
+    runtime_version = models.CharField(max_length=20, blank=True)  # "8.3", "3.12", "20"
+    document_root = models.CharField(
+        max_length=255, blank=True,
+        help_text='Folder inside the project served by the domain ("public" for Laravel).',
+    )
+    entry_point = models.CharField(
+        max_length=255, blank=True,
+        help_text='Python/Node apps: "passenger_wsgi.py", "server.js"...',
+    )
+    required_files = models.JSONField(
+        default=list, blank=True, validators=[validate_str_list],
+        help_text='Files that must exist in the source, e.g. ["artisan", "composer.json"].',
+    )
+    install_commands = models.JSONField(default=list, blank=True, validators=[validate_str_list])
+    build_commands = models.JSONField(default=list, blank=True, validators=[validate_str_list])
+    post_deploy_commands = models.JSONField(default=list, blank=True, validators=[validate_str_list])
+    env_defaults = models.JSONField(default=dict, blank=True, validators=[validate_str_dict])
+    writable_paths = models.JSONField(default=list, blank=True, validators=[validate_str_list])
+    health_check_path = models.CharField(max_length=255, blank=True)
+
+    def __str__(self):
+        return f"Deploy config for {self.template}"
+
+    def clean(self):
+        root = PurePosixPath(self.document_root or ".")
+        if root.is_absolute() or ".." in root.parts:
+            raise ValidationError({"document_root": "Must be a relative path without '..'."})
+
+    def snapshot(self):
+        """Frozen copy stored on each Deployment."""
+        return {
+            "runtime_version": self.runtime_version,
+            "document_root": self.document_root,
+            "entry_point": self.entry_point,
+            "required_files": self.required_files,
+            "install_commands": self.install_commands,
+            "build_commands": self.build_commands,
+            "post_deploy_commands": self.post_deploy_commands,
+            "env_defaults": self.env_defaults,
+            "writable_paths": self.writable_paths,
+            "health_check_path": self.health_check_path,
+        }
+
+
+
+def _new_token():
+    return secrets.token_urlsafe(24)
+
+
+class Domain(models.Model):
+    class Kind(models.TextChoices):
+        ADDON = "addon", "Addon domain"
+        SUBDOMAIN = "subdomain", "Subdomain"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Awaiting DNS verification"
+        PROVISIONING = "provisioning", "Provisioning"
+        ACTIVE = "active", "Active"
+        FAILED = "failed", "Failed"
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="domains"
+    )
+    project = models.ForeignKey(
+        Project, on_delete=models.SET_NULL, null=True, blank=True, related_name="domains"
+    )
+    parent = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="subdomains"
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.ADDON)
+    name = models.CharField(max_length=253, unique=True)
+    docroot = models.CharField(max_length=255)
+    status = models.CharField(max_length=15, choices=Status.choices, default=Status.PENDING)
+    verification_token = models.CharField(max_length=64, default=_new_token, editable=False)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class DomainConfig(models.Model):
+    """Per-domain settings, applied at deploy time (see domain_config.py)."""
+
+    class WWW(models.TextChoices):
+        KEEP = "keep", "Keep as requested"
+        TO_WWW = "to_www", "Redirect to www"
+        TO_ROOT = "to_root", "Redirect www to root"
+
+    domain = models.OneToOneField(Domain, on_delete=models.CASCADE, related_name="config")
+    force_https = models.BooleanField(default=True)
+    www_redirect = models.CharField(max_length=10, choices=WWW.choices, default=WWW.KEEP)
+    redirect_url = models.URLField(max_length=500, blank=True)  # send everything elsewhere
+    php_version = models.CharField(max_length=10, blank=True)
+
+    def __str__(self):
+        return f"Config for {self.domain}"
 ```
 
 FILE: backend/hosting/mysql_views.py
@@ -1504,8 +2225,14 @@ class MySQLDatabasesView(SubdomainAdminView):
 FILE: backend/hosting/serializers.py
 ```python
 from rest_framework import serializers
+from .models import Deployment, Item, Project, Technology, Template, TemplateCategory
+import re
+import zipfile
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
 
-from .models import Item
+MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
+GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
 
 
 class ItemSerializer(serializers.ModelSerializer):
@@ -1585,6 +2312,136 @@ class DomainCreateSerializer(serializers.Serializer):
         if bool(attrs.get("ftp_user")) != bool(attrs.get("ftp_password")):
             raise serializers.ValidationError("Provide both FTP user and password or neither.")
         return attrs
+
+
+
+class TemplateCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TemplateCategory
+        fields = ["id", "name", "description", "icon"]
+
+
+class TechnologySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Technology
+        fields = ["id", "name", "description"]
+
+
+class TemplateSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    technology_name = serializers.CharField(source="technology.name", read_only=True)
+
+    class Meta:
+        model = Template
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "technology",
+            "technology_name",
+            "name",
+            "icon",
+            "description",
+        ]
+
+
+
+def _check_archive(archive, required_files):
+    if archive.size > MAX_ARCHIVE_SIZE:
+        raise serializers.ValidationError("Archive is larger than 100 MB.")
+    if not zipfile.is_zipfile(archive):
+        raise serializers.ValidationError("Not a valid .zip file.")
+    archive.seek(0)
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+    archive.seek(0)
+
+    for name in names:  # zip-slip protection
+        parts = PurePosixPath(name).parts
+        if name.startswith("/") or ".." in parts:
+            raise serializers.ValidationError("Archive contains unsafe paths.")
+
+    present = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        present.add("/".join(parts))
+        present.add("/".join(parts[1:]))  # allow one wrapping folder
+    missing = [f for f in required_files if f not in present]
+    if missing:
+        raise serializers.ValidationError(
+            f"Missing files required by this template: {', '.join(missing)}."
+        )
+
+
+def _check_git_url(url):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise serializers.ValidationError({"git_url": "Only https:// URLs are allowed."})
+    if parsed.username or parsed.password:
+        raise serializers.ValidationError({"git_url": "Do not put credentials in the URL."})
+    if any(c.isspace() for c in url):
+        raise serializers.ValidationError({"git_url": "Invalid URL."})
+
+
+class ProjectSerializer(serializers.ModelSerializer):
+    technology_name = serializers.CharField(source="technology.name", read_only=True)
+    template_name = serializers.CharField(source="template.name", read_only=True)
+
+    class Meta:
+        model = Project
+        fields = [
+            "id", "name", "technology", "technology_name",
+            "template", "template_name",
+            "source_type", "source_archive", "git_url", "git_branch",
+            "domain", "docroot", "status", "created_at", "updated_at",
+        ]
+        read_only_fields = ["status", "created_at", "updated_at"]
+        extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def validate(self, attrs):
+        def get(key):
+            return attrs.get(key, getattr(self.instance, key, None))
+
+        template = get("template")
+        config = getattr(template, "deploy_config", None)
+        if config is None:
+            raise serializers.ValidationError(
+                {"template": "This template has no deploy configuration yet."}
+            )
+
+        source_type = get("source_type")
+        if source_type == Project.Source.GIT:
+            if not get("git_url"):
+                raise serializers.ValidationError({"git_url": "Required for Git imports."})
+            _check_git_url(get("git_url"))
+            branch = get("git_branch") or "main"
+            if not GIT_BRANCH_RE.match(branch):
+                raise serializers.ValidationError({"git_branch": "Invalid branch name."})
+            attrs["git_branch"] = branch
+            attrs["source_archive"] = None
+        else:
+            archive = attrs.get("source_archive")
+            if archive is None and not (self.instance and self.instance.source_archive):
+                raise serializers.ValidationError({"source_archive": "Upload a .zip file."})
+            if archive is not None:
+                _check_archive(archive, config.required_files)
+            attrs["git_url"] = ""
+        return attrs
+
+
+class DeploymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Deployment
+        fields = ["id", "project", "status", "logs", "source_ref", "config_snapshot", "date"]
+        read_only_fields = ["status", "logs", "source_ref", "config_snapshot", "date"]
+
+    def validate_project(self, project):
+        user = self.context["request"].user
+        if project.owner_id != user.id and not user.is_staff:
+            raise serializers.ValidationError("Project not found.")
+        if not hasattr(project.template, "deploy_config"):
+            raise serializers.ValidationError("The project's template has no deploy configuration.")
+        return project
 ```
 
 FILE: backend/hosting/services/__init__.py
@@ -2487,6 +3344,119 @@ class SubdomainService:
         return (match.group(1) if match else path).strip("/")
 ```
 
+FILE: backend/hosting/services/workspace.py
+```python
+import logging
+import re
+from pathlib import Path, PurePosixPath
+
+from django.conf import settings
+
+from ..exceptions import CPanelError
+from .client import CPanelClient
+
+logger = logging.getLogger(__name__)
+
+CPANEL_HOME = PurePosixPath("/home/sc4agha6919")
+WORKSPACE_ROOT = CPANEL_HOME / "www" / "users"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+class WorkspaceProvisioningError(Exception):
+    pass
+
+
+def user_rel(user_id) -> str:
+    """Home-relative path, as cPanel's addon/subdomain APIs expect: www/users/3"""
+    return str((WORKSPACE_ROOT / str(int(user_id))).relative_to(CPANEL_HOME))
+
+
+def project_rel(user_id, slug) -> str:
+    return f"{user_rel(user_id)}/{slug}"
+
+
+def provision_workspace(user_id: int, slug: str | None = None) -> list[str]:
+    """Create users/<id>/ (and users/<id>/<slug>/ when given), locally and on cPanel."""
+    user_id = int(user_id)
+    if slug is not None and not SLUG_RE.match(slug):
+        raise WorkspaceProvisioningError("Invalid project slug.")
+    parts = [str(user_id)] + ([slug] if slug else [])
+    locations = []
+    failures = []
+
+    local_root = getattr(settings, "LOCAL_WORKSPACE_ROOT", "")
+    if local_root:
+        local_path = Path(local_root).joinpath(*parts)
+        try:
+            local_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.error("Local workspace %s: %s", local_path, exc)
+            failures.append(f"Local workspace at {local_path}: {exc.strerror}.")
+        else:
+            locations.append(f"{local_path} (local)")
+
+    if settings.CPANEL_USERNAME or settings.CPANEL_PASSWORD:
+        try:
+            provision_cpanel_workspace(user_id, slug)
+        except CPanelError as exc:
+            logger.error("cPanel workspace failed: %s", exc)
+            failures.append("cPanel workspace failed. Check credentials and File Manager access.")
+        else:
+            locations.append(f"{WORKSPACE_ROOT.joinpath(*parts)} (cPanel)")
+
+    if failures:
+        raise WorkspaceProvisioningError(" ".join(failures))
+    return locations
+
+
+def provision_cpanel_workspace(user_id: int, slug: str | None = None) -> None:
+    if settings.CPANEL_USERNAME != CPANEL_HOME.name or not settings.CPANEL_PASSWORD:
+        raise CPanelError("Configure cPanel credentials for the workspace account.")
+
+    with CPanelClient(settings.CPANEL_USERNAME, settings.CPANEL_PASSWORD) as client:
+        user_dir = WORKSPACE_ROOT / str(int(user_id))
+        ensure_directory(client, WORKSPACE_ROOT)
+        ensure_directory(client, user_dir)
+        if slug:
+            ensure_directory(client, user_dir / slug)
+
+
+def ensure_directory(client: CPanelClient, directory: PurePosixPath) -> None:
+    parent = str(directory.parent)
+    response = client.api2(
+        "Fileman", "mkdir", timeout=(5, 10), path=parent, name=directory.name,
+        permissions="0755",
+    )
+    if any(
+        row.get("name") == directory.name
+        and not row.get("reason")
+        and row.get("result", 1) in (1, "1")
+        for row in fileman_rows(response)
+    ):
+        return
+
+    # A previous or concurrent attempt may already have created the directory.
+    response = client.api2(
+        "Fileman", "listfiles", timeout=(5, 10), dir=parent, types="dir",
+    )
+    if not any(
+        row.get("file") == directory.name and row.get("type") == "dir"
+        for row in fileman_rows(response)
+    ):
+        raise CPanelError(f"Could not create workspace directory {directory}.")
+
+
+def fileman_rows(response):
+    result = response.get("cpanelresult") if isinstance(response, dict) else None
+    if not isinstance(result, dict) or result.get("error"):
+        return []
+    event = result.get("event")
+    rows = result.get("data")
+    if not isinstance(event, dict) or event.get("result") not in (1, "1"):
+        return []
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+```
+
 FILE: backend/hosting/services/zone_editor.py
 ```python
 """Advanced DNS Zone Editor (UAPI DNS::parse_zone / DNS::mass_edit_zone)."""
@@ -3010,12 +3980,55 @@ class ZoneEditorService:
         )
 ```
 
+FILE: backend/hosting/signals.py
+```python
+import logging
+
+from allauth.account.models import EmailAddress
+from allauth.account.signals import email_confirmed, user_signed_up
+from django.db import transaction
+from django.dispatch import receiver
+
+from .services.workspace import WorkspaceProvisioningError, provision_workspace
+
+
+logger = logging.getLogger(__name__)
+
+
+def provision_after_commit(user_id, using):
+    def provision():
+        try:
+            provision_workspace(user_id)
+        except WorkspaceProvisioningError as exc:
+            logger.error(
+                "Workspace provisioning failed for user %s. %s Retry with provision_workspace %s.",
+                user_id, exc, user_id,
+            )
+
+    transaction.on_commit(provision, using=using)
+
+
+@receiver(email_confirmed)
+def provision_confirmed_email(sender, email_address, **kwargs):
+    provision_after_commit(email_address.user_id, email_address._state.db)
+
+
+@receiver(user_signed_up)
+def provision_verified_signup(sender, user, **kwargs):
+    # OAuth signup can save an already verified address without email_confirmed.
+    using = user._state.db
+    if EmailAddress.objects.using(using).filter(user=user, verified=True).exists():
+        provision_after_commit(user.pk, using)
+```
+
 FILE: backend/hosting/test_auth.py
 ```python
 import os
 import re
 import runpy
+from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -3025,6 +4038,8 @@ from allauth.socialaccount.adapter import get_adapter
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
 
 
@@ -3032,7 +4047,12 @@ AUTH = "/api/auth/browser/v1/"
 PASSWORD = "River!Cloud-7319-spark"
 
 
-@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    CPANEL_USERNAME="",
+    CPANEL_PASSWORD="",
+    LOCAL_WORKSPACE_ROOT="",
+)
 class AuthenticationTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -3126,6 +4146,113 @@ class AuthenticationTests(TestCase):
         self.assertEqual(self.request("auth/login", {"email": "member@example.com", "password": PASSWORD}).status_code, 200)
         self.assertEqual(self.client.delete(AUTH + "auth/session").status_code, 403)
 
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_workspace_is_created_only_after_successful_email_verification(self):
+        with (
+            TemporaryDirectory() as temporary_root,
+            self.settings(LOCAL_WORKSPACE_ROOT=temporary_root),
+            patch("hosting.services.workspace.CPanelClient") as client_class,
+        ):
+            client = client_class.return_value.__enter__.return_value
+
+            def mkdir(module, operation, *, path, name, **kwargs):
+                self.assertEqual((module, operation), ("Fileman", "mkdir"))
+                return {"cpanelresult": {"event": {"result": 1}, "data": [{"name": name}]}}
+
+            client.api2.side_effect = mkdir
+            with self.captureOnCommitCallbacks(execute=True):
+                self.request("auth/signup", {"email": "new@example.com", "password": PASSWORD})
+                self.request("auth/email/verify", {"key": "invalid"})
+            client_class.assert_not_called()
+
+            user = get_user_model().objects.get(email="new@example.com")
+            workspace = Path(temporary_root) / str(user.pk)
+            self.assertFalse(workspace.exists())
+            key = self.email_key("verify-email")
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    AUTH + "auth/email/verify", {"key": key}, content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 403)
+            client_class.assert_not_called()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.request("auth/email/verify", {"key": key})
+                self.assertIn(response.status_code, (200, 401))
+                self.assertTrue(EmailAddress.objects.get(user=user).verified)
+                client_class.assert_not_called()
+                self.assertFalse(workspace.exists())
+
+            self.assertEqual(list(workspace.iterdir()), [])
+            self.assertEqual(
+                [(call.kwargs["path"], call.kwargs["name"]) for call in client.api2.call_args_list],
+                [
+                    ("/home/sc4agha6919/www", "users"),
+                    ("/home/sc4agha6919/www/users", str(user.pk)),
+                ],
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                self.request("auth/email/verify", {"key": key})
+            self.assertEqual(client_class.call_count, 1)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_workspace_retry_recovers_partial_creation(self):
+        user = self.make_user(verified=False)
+        with patch("hosting.services.workspace.CPanelClient") as client_class:
+            with self.assertRaisesMessage(CommandError, "must have a verified email"):
+                call_command("provision_workspace", user.pk)
+            client_class.assert_not_called()
+
+            client = client_class.return_value.__enter__.return_value
+            created = set()
+            reject_user_directory = True
+
+            def fileman(module, operation, **params):
+                if operation == "mkdir":
+                    directory = (params["path"], params["name"])
+                    failed = directory in created or (
+                        reject_user_directory and params["name"] == str(user.pk)
+                    )
+                    if not failed:
+                        created.add(directory)
+                    rows = [{"result": 0}] if failed else [{"name": params["name"]}]
+                else:
+                    rows = [
+                        {"file": name, "type": "dir"}
+                        for parent, name in created if parent == params["dir"]
+                    ]
+                return {"cpanelresult": {"event": {"result": 1}, "data": rows}}
+
+            client.api2.side_effect = fileman
+            with self.assertLogs("hosting.signals", level="ERROR"):
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.request("auth/login", {"email": user.email, "password": PASSWORD})
+                    response = self.request("auth/email/verify", {"key": self.email_key("verify-email")})
+                    self.assertIn(response.status_code, (200, 401))
+
+            workspace = ("/home/sc4agha6919/www/users", str(user.pk))
+            self.assertIn(("/home/sc4agha6919/www", "users"), created)
+            self.assertNotIn(workspace, created)
+            self.assertTrue(EmailAddress.objects.get(user=user).verified)
+
+            reject_user_directory = False
+            call_command("provision_workspace", user.pk, stdout=StringIO())
+            self.assertIn(workspace, created)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
+    def test_local_workspace_failure_does_not_prevent_cpanel_provisioning(self):
+        user = self.make_user()
+        with TemporaryDirectory() as temporary_root:
+            blocked_root = Path(temporary_root) / "users"
+            blocked_root.touch()
+            with (
+                self.settings(LOCAL_WORKSPACE_ROOT=str(blocked_root)),
+                patch("hosting.services.workspace.provision_cpanel_workspace") as provision,
+            ):
+                with self.assertRaisesMessage(CommandError, "Local workspace"):
+                    call_command("provision_workspace", user.pk)
+                provision.assert_called_once_with(user.pk, None)
+
     def test_unverified_email_cannot_log_in(self):
         self.make_user(verified=False)
         response = self.request("auth/login", {"email": "member@example.com", "password": PASSWORD})
@@ -3202,6 +4329,7 @@ class AuthenticationTests(TestCase):
             response = self.client.get("/api/auth/options")
             self.assertEqual(response.json()["providers"], {"google": False, "github": False})
 
+    @override_settings(CPANEL_USERNAME="sc4agha6919", CPANEL_PASSWORD="test-password")
     def test_google_and_github_oauth_redirect_and_callback(self):
         for provider, adapter in (
             ("google", "allauth.socialaccount.providers.google.views.GoogleOAuth2Adapter.complete_login"),
@@ -3229,8 +4357,14 @@ class AuthenticationTests(TestCase):
                     login.provider = get_adapter(request).get_provider(request, provider)
                     return login
 
-                with patch("allauth.socialaccount.providers.oauth2.client.OAuth2Client.get_access_token", return_value={"access_token": "mock-token"}), patch(adapter, side_effect=complete_login):
+                with (
+                    patch("allauth.socialaccount.providers.oauth2.client.OAuth2Client.get_access_token", return_value={"access_token": "mock-token"}),
+                    patch(adapter, side_effect=complete_login),
+                    patch("hosting.signals.provision_workspace") as provision,
+                    self.captureOnCommitCallbacks(execute=True),
+                ):
                     callback = client.get(f"/accounts/{provider}/login/callback/", {"code": "mock-code", "state": query["state"][0]}, HTTP_X_FORWARDED_HOST="127.0.0.1:3000")
+                provision.assert_called_once_with(get_user_model().objects.get(email=email).pk)
                 self.assertEqual(callback.status_code, 302, callback.content)
                 self.assertEqual(callback.url, "http://127.0.0.1:3000/auth/callback")
                 self.assertTrue(client.get(AUTH + "auth/session").json()["meta"]["is_authenticated"])
@@ -3774,82 +4908,113 @@ FILE: backend/hosting/urls.py
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .mysql_views import MySQLDatabasesView
 from .views import (
+    DeploymentViewSet,
     DomainCreateView,
     DomainDeleteView,
     DomainDocrootView,
     ItemViewSet,
+    ProjectViewSet,
     SubdomainCreateView,
     SubdomainDocrootView,
+    TechnologyViewSet,
+    TemplateCategoryViewSet,
+    TemplateViewSet,
     health,
 )
-
 from .zone_views import (
-    ZoneListView, ZoneRecordsView, ZoneRecordView, ZoneUpsertView,
-    ZonePolicyView, ZoneExportView, ZoneBulkView,
+    ZoneBulkView,
+    ZoneExportView,
+    ZoneListView,
+    ZonePolicyView,
+    ZoneRecordsView,
+    ZoneRecordView,
+    ZoneUpsertView,
 )
-
-from .mysql_views import MySQLDatabasesView
 
 router = DefaultRouter()
 router.register("items", ItemViewSet, basename="item")
+router.register("template-categories", TemplateCategoryViewSet, basename="template-category")
+router.register("technologies", TechnologyViewSet, basename="technology")
+router.register("templates", TemplateViewSet, basename="template")
+router.register("projects", ProjectViewSet, basename="project")
+router.register("deployments", DeploymentViewSet, basename="deployment")
+
+
+def slash_optional(route, view, name=None, kwargs=None):
+    """
+    Return two URL patterns for a route: the canonical one with a trailing
+    slash (named, used by the frontend API proxy) and one without it.
+    """
+    return [
+        path(f"{route}/", view.as_view(), kwargs, name=name),
+        path(route, view.as_view(), kwargs),
+    ]
+
 
 urlpatterns = [
-    path("mysql/databases/", MySQLDatabasesView.as_view(), name="mysql-databases"),
-    path("mysql/databases", MySQLDatabasesView.as_view()),
-    path("domains/", DomainCreateView.as_view()),
-    path("domains/<str:domain>/docroot/", DomainDocrootView.as_view()),
-    path("domains/<str:domain>/", DomainDeleteView.as_view()),
-    path("subdomains/", SubdomainCreateView.as_view(), name="subdomain-create"),
-    path("subdomains", SubdomainCreateView.as_view()),
-    path("subdomains/<str:fqdn>/docroot/", SubdomainDocrootView.as_view(), name="subdomain-docroot"),
-    path("subdomains/<str:fqdn>/docroot", SubdomainDocrootView.as_view()),
     path("health/", health, name="health"),
-    path("", include(router.urls)),
-    path("domains", DomainCreateView.as_view(), name="domain-create"),
-    path("domains/<str:domain>/docroot", DomainDocrootView.as_view(), name="domain-docroot"),
-    path("domains/<str:domain>", DomainDeleteView.as_view(), name="domain-delete"),
+    # MySQL
+    *slash_optional("mysql/databases", MySQLDatabasesView, "mysql-databases"),
+    *slash_optional("domains", DomainCreateView, "domain-create"),
+    *slash_optional("domains/<str:domain>/docroot", DomainDocrootView, "domain-docroot"),
+    *slash_optional("domains/<str:domain>", DomainDeleteView, "domain-delete"),
+    # Additional aliases for staff-only cPanel operations.
+    *slash_optional("cpanel/domains", DomainCreateView, "cpanel-domain-create"),
+    *slash_optional("cpanel/domains/<str:domain>/docroot", DomainDocrootView, "cpanel-domain-docroot"),
+    *slash_optional("cpanel/domains/<str:domain>", DomainDeleteView, "cpanel-domain-delete"),
+    # Subdomains
+    *slash_optional("subdomains", SubdomainCreateView, "subdomain-create"),
+    *slash_optional("subdomains/<str:fqdn>/docroot", SubdomainDocrootView, "subdomain-docroot"),
 ]
 
-
-# Canonical trailing slashes support the existing frontend API proxy.
-for route, view, name, extra in [
-    ("zones", ZoneListView, "zone-list", {}),
-    ("zones/<str:zone>/records", ZoneRecordsView, "zone-records", {}),
-    ("zones/<str:zone>/records/<int:line_index>", ZoneRecordView, "zone-record", {}),
-    ("zones/<str:zone>/upsert", ZoneUpsertView, "zone-upsert", {}),
+# DNS zone management.
+zone_routes = [
+    ("zones", ZoneListView, "zone-list", None),
+    ("zones/<str:zone>/records", ZoneRecordsView, "zone-records", None),
+    ("zones/<str:zone>/records/<int:line_index>", ZoneRecordView, "zone-record", None),
+    ("zones/<str:zone>/upsert", ZoneUpsertView, "zone-upsert", None),
     ("zones/<str:zone>/spf", ZonePolicyView, "zone-spf", {"policy": "spf"}),
     ("zones/<str:zone>/dmarc", ZonePolicyView, "zone-dmarc", {"policy": "dmarc"}),
-    ("zones/<str:zone>/export", ZoneExportView, "zone-export", {}),
-    ("zones/<str:zone>/bulk", ZoneBulkView, "zone-bulk", {}),
-]:
-    urlpatterns.append(path(route + "/", view.as_view(), extra, name=name))
-    urlpatterns.append(path(route, view.as_view(), extra))
+    ("zones/<str:zone>/export", ZoneExportView, "zone-export", None),
+    ("zones/<str:zone>/bulk", ZoneBulkView, "zone-bulk", None),
+]
+
+for route, view, name, kwargs in zone_routes:
+    urlpatterns += slash_optional(route, view, name, kwargs)
+
+# Router goes last so its generic routes never shadow the explicit ones above.
+urlpatterns.append(path("", include(router.urls)))
 ```
 
 FILE: backend/hosting/views.py
 ```python
+import logging
 import re
 from dataclasses import asdict
 
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.decorators import (
-    api_view,
-    authentication_classes,
-    permission_classes,
-)
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
+from rest_framework.exceptions import APIException
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import (
+    SAFE_METHODS,
     AllowAny,
+    BasePermission,
     IsAdminUser,
+    IsAuthenticated,
     IsAuthenticatedOrReadOnly,
 )
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
-from hosting.exceptions import (
+from . import serializers
+from .exceptions import (
     CPanelConflict,
     CPanelError,
     CPanelTimeout,
@@ -3857,13 +5022,31 @@ from hosting.exceptions import (
     ResourceAlreadyExists,
     ResourceNotFound,
 )
-from hosting.services import CPanelClient, DomainService, SubdomainService
-
-from .models import Item
+from .models import Deployment, Domain, DomainConfig, Item, Project, Technology, Template, TemplateCategory
 from .serializers import (
-    DomainCreateSerializer, ItemSerializer, SubdomainCreateSerializer, SubdomainDocrootSerializer,
+    DeploymentSerializer,
+    DomainCreateSerializer,
+    ItemSerializer,
+    ProjectSerializer,
+    SubdomainCreateSerializer,
+    SubdomainDocrootSerializer,
     SubdomainListSerializer,
+    TechnologySerializer,
+    TemplateCategorySerializer,
+    TemplateSerializer,
 )
+from .services import CPanelClient, DomainService, SubdomainService
+from .services.workspace import WorkspaceProvisioningError, provision_workspace
+
+logger = logging.getLogger(__name__)
+
+
+class WorkspaceUnavailable(APIException):
+    status_code = 502
+    default_detail = "Could not prepare your workspace. Try again later."
+    default_code = "workspace_unavailable"
+
+
 
 DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$", re.IGNORECASE
@@ -4093,6 +5276,339 @@ class SubdomainDocrootView(SubdomainAdminView):
         except CPanelError as exc:
             return _error_response(exc)
         return Response({"detail": "Document root updated.", **asdict(updated)})
+
+
+
+
+# ----
+
+
+class IsAdminOrReadOnly(BasePermission):
+    """Anyone can read the catalog; only staff can change it."""
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS or bool(
+            request.user and request.user.is_staff
+        )
+
+
+class TemplateCategoryViewSet(ModelViewSet):
+    queryset = TemplateCategory.objects.all()
+    serializer_class = TemplateCategorySerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class TechnologyViewSet(ModelViewSet):
+    queryset = Technology.objects.all()
+    serializer_class = TechnologySerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class TemplateViewSet(ModelViewSet):
+    queryset = Template.objects.select_related("category", "technology")
+    serializer_class = TemplateSerializer
+    permission_classes = [IsAdminOrReadOnly]
+    filterset_fields = ["category", "technology"]
+
+
+
+class ProjectViewSet(ModelViewSet):
+    serializer_class = ProjectSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
+
+    def get_queryset(self):
+        qs = Project.objects.select_related("technology", "template")
+        user = self.request.user
+        return qs if user.is_staff else qs.filter(owner=user)
+
+    def perform_create(self, serializer):
+        project = serializer.save(owner=self.request.user)
+        try:
+            provision_workspace(project.owner_id, project.slug)
+        except WorkspaceProvisioningError as exc:
+            logger.error("Workspace for project %s: %s", project.pk, exc)
+            project.delete()
+            raise WorkspaceUnavailable()
+
+
+class DeploymentViewSet(ModelViewSet):
+    serializer_class = DeploymentSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = Deployment.objects.select_related("project")
+        user = self.request.user
+        if not user.is_staff:
+            qs = qs.filter(project__owner=user)
+        project_id = self.request.query_params.get("project")
+        return qs.filter(project_id=project_id) if project_id else qs
+
+    def perform_create(self, serializer):
+        project = serializer.validated_data["project"]
+        deployment = serializer.save(
+            config_snapshot=project.template.deploy_config.snapshot()
+        )
+        # Run in a background worker, not in the request:
+        # from .deploy import run_deployment; run_deployment(deployment)
+
+
+
+def _record_kwargs(data):
+    d = dict(data)
+    d["rtype"] = d.pop("type")
+    return d
+
+
+# This draft viewset stays off the router until the per-user DNS services and serializers exist.
+class DomainViewSet(ModelViewSet):
+    """
+    /domains/                       GET list, POST add (addon or subdomain)
+    /domains/<id>/                  GET, PATCH {"project": id}, DELETE
+    /domains/<id>/verify/           POST  check DNS TXT, then create it in cPanel
+    /domains/<id>/config/           GET, PATCH domain settings
+    /domains/<id>/zone/             GET list DNS records, POST add a record
+    /domains/<id>/zone/<line>/      PATCH, DELETE one record
+    """
+
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        qs = Domain.objects.select_related("parent", "project")
+        user = self.request.user
+        if not user.is_staff:
+            qs = qs.filter(owner=user)
+        params = self.request.query_params
+        if params.get("kind"):
+            qs = qs.filter(kind=params["kind"])
+        if params.get("status"):
+            qs = qs.filter(status=params["status"])
+        return qs
+
+    def get_serializer_class(self):
+        return serializers.DomainUpdateSerializer if self.action == "partial_update" else serializers.DomainSerializer
+
+    # -- create / provision ------------------------------------------------
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        name = serializer.validated_data["name"]
+        parent = serializer.validated_data.get("parent")
+
+        domain = serializer.save(
+            owner=request.user,
+            kind=Domain.Kind.SUBDOMAIN if parent else Domain.Kind.ADDON,
+            docroot=f"public_html/sites/{request.user.pk}/{name}",
+            status=Domain.Status.PENDING,
+            verified_at=parent.verified_at if parent else None,  # parent is verified
+        )
+        if parent:
+            return self._provision(domain, ok_status=status.HTTP_201_CREATED)
+        return Response(serializers.DomainSerializer(domain).data, status=status.HTTP_201_CREATED)
+
+    def _provision(self, domain, ok_status=status.HTTP_200_OK):
+        domain.status = Domain.Status.PROVISIONING
+        domain.save(update_fields=["status"])
+        try:
+            with _client() as client:
+                if domain.kind == Domain.Kind.ADDON:
+                    created = DomainService(client).add_domain(
+                        domain.name, docroot=domain.docroot, method="api", wait=False
+                    ).created
+                else:
+                    label = domain.name[: -len(domain.parent.name) - 1]
+                    SubdomainService(client).add_subdomain(
+                        label, domain.parent.name, domain.docroot
+                    )
+                    created = True
+        except CPanelError as exc:
+            domain.status = Domain.Status.FAILED
+            domain.save(update_fields=["status"])
+            return _error_response(exc, domain.name)
+
+        domain.status = Domain.Status.ACTIVE if created else Domain.Status.PROVISIONING
+        domain.save(update_fields=["status"])
+        return Response(
+            serializers.DomainSerializer(domain).data,
+            status=ok_status if created else status.HTTP_202_ACCEPTED,
+        )
+
+    @action(detail=True, methods=["post"])
+    def verify(self, request, pk=None):
+        domain = self.get_object()
+
+        if domain.status == Domain.Status.ACTIVE:
+            return Response(serializers.DomainSerializer(domain).data)
+
+        if domain.status == Domain.Status.PROVISIONING:  # re-check the cPanel list
+            try:
+                with _client() as client:
+                    listed = DomainService(client).exists(domain.name)
+            except CPanelError as exc:
+                return _error_response(exc, domain.name)
+            if listed:
+                domain.status = Domain.Status.ACTIVE
+                domain.save(update_fields=["status"])
+            return Response(
+                serializers.DomainSerializer(domain).data,
+                status=status.HTTP_200_OK if listed else status.HTTP_202_ACCEPTED,
+            )
+
+        if not domain.verified_at:
+            from .services.dns import check_txt_verification
+
+            if not check_txt_verification(domain.name, domain.verification_token):
+                return Response(
+                    {"detail": "TXT record not found yet. DNS changes can take a while.",
+                     "verification_record": serializers.DomainSerializer(domain).data["verification_record"]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            domain.verified_at = timezone.now()
+            domain.save(update_fields=["verified_at"])
+        return self._provision(domain)
+
+    # -- delete --------------------------------------------------------------
+    def destroy(self, request, *args, **kwargs):
+        domain = self.get_object()
+        if domain.subdomains.exists():
+            return Response(
+                {"detail": "Delete its subdomains first.", "domain": domain.name},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if domain.status in (Domain.Status.ACTIVE, Domain.Status.PROVISIONING):
+            try:
+                with _client() as client:
+                    if domain.kind == Domain.Kind.ADDON:
+                        if not DomainService(client).delete_domain(domain.name):
+                            return Response(
+                                {"detail": "Still listed, check cPanel.", "domain": domain.name},
+                                status=status.HTTP_409_CONFLICT,
+                            )
+                    else:
+                        SubdomainService(client).delete_subdomain(domain.name)
+            except ResourceNotFound:
+                pass  # already gone from cPanel
+            except CPanelError as exc:
+                return _error_response(exc, domain.name)
+        domain.delete()  # files in the docroot are NOT deleted
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # -- settings ------------------------------------------------------------
+    @action(detail=True, methods=["get", "patch"], url_path="config")
+    def config(self, request, pk=None):
+        domain = self.get_object()
+        cfg, _ = DomainConfig.objects.get_or_create(domain=domain)
+        if request.method == "PATCH":
+            serializer = serializers.DomainConfigSerializer(cfg, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        else:
+            serializer = serializers.DomainConfigSerializer(cfg)
+        return Response(serializer.data)
+
+    # -- zone editor -----------------------------------------------------------
+    def _zone_domain(self):
+        domain = self.get_object()
+        if domain.kind != Domain.Kind.ADDON:
+            return None, Response(
+                {"detail": "Subdomains use their parent domain's zone."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if domain.status != Domain.Status.ACTIVE:
+            return None, Response(
+                {"detail": "Domain is not active yet."}, status=status.HTTP_409_CONFLICT
+            )
+        return domain, None
+
+    @action(detail=True, methods=["get", "post"], url_path="zone")
+    def zone(self, request, pk=None):
+        from .services.dns import ZoneService
+
+        domain, error = self._zone_domain()
+        if error:
+            return error
+
+        data = None
+        if request.method == "POST":
+            serializer = serializers.ZoneRecordSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = _record_kwargs(serializer.validated_data)
+
+        try:
+            with _client() as client:
+                zone = ZoneService(client)
+                if data is not None:
+                    zone.add_record(domain.name, **data)
+                    return Response({"detail": "Record added."}, status=status.HTTP_201_CREATED)
+                records = zone.list_records(domain.name)
+        except CPanelError as exc:
+            return _error_response(exc, domain.name)
+
+        results = [asdict(r) for r in records]
+        return Response({"domain": domain.name, "count": len(results), "results": results})
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"zone/(?P<line>\d+)")
+    def zone_record(self, request, pk=None, line=None):
+        from .services.dns import ZoneService
+
+        domain, error = self._zone_domain()
+        if error:
+            return error
+        line = int(line)
+
+        if request.method == "DELETE":
+            expect_type = request.query_params.get("type")
+            expect_name = request.query_params.get("name")
+            if not expect_type or not expect_name:
+                return Response(
+                    {"detail": "Query params 'type' and 'name' of the record are required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            call = lambda zone: zone.delete_record(  # noqa: E731
+                domain.name, line, expect_type=expect_type, expect_name=expect_name
+            )
+            message = "Record deleted."
+        else:
+            serializer = serializers.ZoneRecordUpdateSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = _record_kwargs(serializer.validated_data)
+            call = lambda zone: zone.update_record(domain.name, line, **data)  # noqa: E731
+            message = "Record updated."
+
+        try:
+            with _client() as client:
+                call(ZoneService(client))
+        except CPanelError as exc:
+            return _error_response(exc, domain.name)
+        return Response({"detail": message})
+```
+
+FILE: backend/hosting/workspace.py
+```python
+from pathlib import Path
+
+from django.conf import settings
+
+from .services.workspace import SLUG_RE
+
+
+class WorkspaceError(Exception):
+    pass
+
+
+def users_root() -> Path:
+    root = getattr(settings, "LOCAL_WORKSPACE_ROOT", "")
+    if not root:
+        raise WorkspaceError("LOCAL_WORKSPACE_ROOT is not configured.")
+    return Path(root)
+
+
+def project_local_path(owner_id, slug) -> Path:
+    if not SLUG_RE.fullmatch(slug or ""):
+        raise WorkspaceError("Invalid project slug.")
+    return users_root() / str(int(owner_id)) / slug
 ```
 
 FILE: backend/hosting/zone_serializers.py
@@ -4393,6 +5909,15 @@ load_dotenv(BASE_DIR / ".env")
 
 CPANEL_USERNAME = os.environ.get("CPANEL_USERNAME", "")
 CPANEL_PASSWORD = os.environ.get("CPANEL_PASSWORD", "")
+LOCAL_WORKSPACE_ROOT = os.environ.get("LOCAL_WORKSPACE_ROOT", "").strip()
+
+MAX_DOMAINS_PER_USER = 5
+
+
+
+USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
+PLATFORM_DOMAIN = "yourplatform.com"  # your own main domain
+WORKSPACE_MAX_MB = 500                # per user
 
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "")

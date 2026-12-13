@@ -1,24 +1,28 @@
+import logging
 import re
 from dataclasses import asdict
 
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.decorators import (
-    api_view,
-    authentication_classes,
-    permission_classes,
-)
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
+from rest_framework.exceptions import APIException
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import (
+    SAFE_METHODS,
     AllowAny,
+    BasePermission,
     IsAdminUser,
+    IsAuthenticated,
     IsAuthenticatedOrReadOnly,
 )
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
-from hosting.exceptions import (
+from . import serializers
+from .exceptions import (
     CPanelConflict,
     CPanelError,
     CPanelTimeout,
@@ -26,13 +30,31 @@ from hosting.exceptions import (
     ResourceAlreadyExists,
     ResourceNotFound,
 )
-from hosting.services import CPanelClient, DomainService, SubdomainService
-
-from .models import Item
+from .models import Deployment, Domain, DomainConfig, Item, Project, Technology, Template, TemplateCategory
 from .serializers import (
-    DomainCreateSerializer, ItemSerializer, SubdomainCreateSerializer, SubdomainDocrootSerializer,
+    DeploymentSerializer,
+    DomainCreateSerializer,
+    ItemSerializer,
+    ProjectSerializer,
+    SubdomainCreateSerializer,
+    SubdomainDocrootSerializer,
     SubdomainListSerializer,
+    TechnologySerializer,
+    TemplateCategorySerializer,
+    TemplateSerializer,
 )
+from .services import CPanelClient, DomainService, SubdomainService
+from .services.workspace import WorkspaceProvisioningError, provision_workspace
+
+logger = logging.getLogger(__name__)
+
+
+class WorkspaceUnavailable(APIException):
+    status_code = 502
+    default_detail = "Could not prepare your workspace. Try again later."
+    default_code = "workspace_unavailable"
+
+
 
 DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$", re.IGNORECASE
@@ -262,3 +284,310 @@ class SubdomainDocrootView(SubdomainAdminView):
         except CPanelError as exc:
             return _error_response(exc)
         return Response({"detail": "Document root updated.", **asdict(updated)})
+
+
+
+
+# ----
+
+
+class IsAdminOrReadOnly(BasePermission):
+    """Anyone can read the catalog; only staff can change it."""
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS or bool(
+            request.user and request.user.is_staff
+        )
+
+
+class TemplateCategoryViewSet(ModelViewSet):
+    queryset = TemplateCategory.objects.all()
+    serializer_class = TemplateCategorySerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class TechnologyViewSet(ModelViewSet):
+    queryset = Technology.objects.all()
+    serializer_class = TechnologySerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class TemplateViewSet(ModelViewSet):
+    queryset = Template.objects.select_related("category", "technology")
+    serializer_class = TemplateSerializer
+    permission_classes = [IsAdminOrReadOnly]
+    filterset_fields = ["category", "technology"]
+
+
+
+class ProjectViewSet(ModelViewSet):
+    serializer_class = ProjectSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
+
+    def get_queryset(self):
+        qs = Project.objects.select_related("technology", "template")
+        user = self.request.user
+        return qs if user.is_staff else qs.filter(owner=user)
+
+    def perform_create(self, serializer):
+        project = serializer.save(owner=self.request.user)
+        try:
+            provision_workspace(project.owner_id, project.slug)
+        except WorkspaceProvisioningError as exc:
+            logger.error("Workspace for project %s: %s", project.pk, exc)
+            project.delete()
+            raise WorkspaceUnavailable()
+
+
+class DeploymentViewSet(ModelViewSet):
+    serializer_class = DeploymentSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = Deployment.objects.select_related("project")
+        user = self.request.user
+        if not user.is_staff:
+            qs = qs.filter(project__owner=user)
+        project_id = self.request.query_params.get("project")
+        return qs.filter(project_id=project_id) if project_id else qs
+
+    def perform_create(self, serializer):
+        project = serializer.validated_data["project"]
+        deployment = serializer.save(
+            config_snapshot=project.template.deploy_config.snapshot()
+        )
+        # Run in a background worker, not in the request:
+        # from .deploy import run_deployment; run_deployment(deployment)
+
+
+
+def _record_kwargs(data):
+    d = dict(data)
+    d["rtype"] = d.pop("type")
+    return d
+
+
+# This draft viewset stays off the router until the per-user DNS services and serializers exist.
+class DomainViewSet(ModelViewSet):
+    """
+    /domains/                       GET list, POST add (addon or subdomain)
+    /domains/<id>/                  GET, PATCH {"project": id}, DELETE
+    /domains/<id>/verify/           POST  check DNS TXT, then create it in cPanel
+    /domains/<id>/config/           GET, PATCH domain settings
+    /domains/<id>/zone/             GET list DNS records, POST add a record
+    /domains/<id>/zone/<line>/      PATCH, DELETE one record
+    """
+
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        qs = Domain.objects.select_related("parent", "project")
+        user = self.request.user
+        if not user.is_staff:
+            qs = qs.filter(owner=user)
+        params = self.request.query_params
+        if params.get("kind"):
+            qs = qs.filter(kind=params["kind"])
+        if params.get("status"):
+            qs = qs.filter(status=params["status"])
+        return qs
+
+    def get_serializer_class(self):
+        return serializers.DomainUpdateSerializer if self.action == "partial_update" else serializers.DomainSerializer
+
+    # -- create / provision ------------------------------------------------
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        name = serializer.validated_data["name"]
+        parent = serializer.validated_data.get("parent")
+
+        domain = serializer.save(
+            owner=request.user,
+            kind=Domain.Kind.SUBDOMAIN if parent else Domain.Kind.ADDON,
+            docroot=f"public_html/sites/{request.user.pk}/{name}",
+            status=Domain.Status.PENDING,
+            verified_at=parent.verified_at if parent else None,  # parent is verified
+        )
+        if parent:
+            return self._provision(domain, ok_status=status.HTTP_201_CREATED)
+        return Response(serializers.DomainSerializer(domain).data, status=status.HTTP_201_CREATED)
+
+    def _provision(self, domain, ok_status=status.HTTP_200_OK):
+        domain.status = Domain.Status.PROVISIONING
+        domain.save(update_fields=["status"])
+        try:
+            with _client() as client:
+                if domain.kind == Domain.Kind.ADDON:
+                    created = DomainService(client).add_domain(
+                        domain.name, docroot=domain.docroot, method="api", wait=False
+                    ).created
+                else:
+                    label = domain.name[: -len(domain.parent.name) - 1]
+                    SubdomainService(client).add_subdomain(
+                        label, domain.parent.name, domain.docroot
+                    )
+                    created = True
+        except CPanelError as exc:
+            domain.status = Domain.Status.FAILED
+            domain.save(update_fields=["status"])
+            return _error_response(exc, domain.name)
+
+        domain.status = Domain.Status.ACTIVE if created else Domain.Status.PROVISIONING
+        domain.save(update_fields=["status"])
+        return Response(
+            serializers.DomainSerializer(domain).data,
+            status=ok_status if created else status.HTTP_202_ACCEPTED,
+        )
+
+    @action(detail=True, methods=["post"])
+    def verify(self, request, pk=None):
+        domain = self.get_object()
+
+        if domain.status == Domain.Status.ACTIVE:
+            return Response(serializers.DomainSerializer(domain).data)
+
+        if domain.status == Domain.Status.PROVISIONING:  # re-check the cPanel list
+            try:
+                with _client() as client:
+                    listed = DomainService(client).exists(domain.name)
+            except CPanelError as exc:
+                return _error_response(exc, domain.name)
+            if listed:
+                domain.status = Domain.Status.ACTIVE
+                domain.save(update_fields=["status"])
+            return Response(
+                serializers.DomainSerializer(domain).data,
+                status=status.HTTP_200_OK if listed else status.HTTP_202_ACCEPTED,
+            )
+
+        if not domain.verified_at:
+            from .services.dns import check_txt_verification
+
+            if not check_txt_verification(domain.name, domain.verification_token):
+                return Response(
+                    {"detail": "TXT record not found yet. DNS changes can take a while.",
+                     "verification_record": serializers.DomainSerializer(domain).data["verification_record"]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            domain.verified_at = timezone.now()
+            domain.save(update_fields=["verified_at"])
+        return self._provision(domain)
+
+    # -- delete --------------------------------------------------------------
+    def destroy(self, request, *args, **kwargs):
+        domain = self.get_object()
+        if domain.subdomains.exists():
+            return Response(
+                {"detail": "Delete its subdomains first.", "domain": domain.name},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if domain.status in (Domain.Status.ACTIVE, Domain.Status.PROVISIONING):
+            try:
+                with _client() as client:
+                    if domain.kind == Domain.Kind.ADDON:
+                        if not DomainService(client).delete_domain(domain.name):
+                            return Response(
+                                {"detail": "Still listed, check cPanel.", "domain": domain.name},
+                                status=status.HTTP_409_CONFLICT,
+                            )
+                    else:
+                        SubdomainService(client).delete_subdomain(domain.name)
+            except ResourceNotFound:
+                pass  # already gone from cPanel
+            except CPanelError as exc:
+                return _error_response(exc, domain.name)
+        domain.delete()  # files in the docroot are NOT deleted
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # -- settings ------------------------------------------------------------
+    @action(detail=True, methods=["get", "patch"], url_path="config")
+    def config(self, request, pk=None):
+        domain = self.get_object()
+        cfg, _ = DomainConfig.objects.get_or_create(domain=domain)
+        if request.method == "PATCH":
+            serializer = serializers.DomainConfigSerializer(cfg, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        else:
+            serializer = serializers.DomainConfigSerializer(cfg)
+        return Response(serializer.data)
+
+    # -- zone editor -----------------------------------------------------------
+    def _zone_domain(self):
+        domain = self.get_object()
+        if domain.kind != Domain.Kind.ADDON:
+            return None, Response(
+                {"detail": "Subdomains use their parent domain's zone."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if domain.status != Domain.Status.ACTIVE:
+            return None, Response(
+                {"detail": "Domain is not active yet."}, status=status.HTTP_409_CONFLICT
+            )
+        return domain, None
+
+    @action(detail=True, methods=["get", "post"], url_path="zone")
+    def zone(self, request, pk=None):
+        from .services.dns import ZoneService
+
+        domain, error = self._zone_domain()
+        if error:
+            return error
+
+        data = None
+        if request.method == "POST":
+            serializer = serializers.ZoneRecordSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = _record_kwargs(serializer.validated_data)
+
+        try:
+            with _client() as client:
+                zone = ZoneService(client)
+                if data is not None:
+                    zone.add_record(domain.name, **data)
+                    return Response({"detail": "Record added."}, status=status.HTTP_201_CREATED)
+                records = zone.list_records(domain.name)
+        except CPanelError as exc:
+            return _error_response(exc, domain.name)
+
+        results = [asdict(r) for r in records]
+        return Response({"domain": domain.name, "count": len(results), "results": results})
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"zone/(?P<line>\d+)")
+    def zone_record(self, request, pk=None, line=None):
+        from .services.dns import ZoneService
+
+        domain, error = self._zone_domain()
+        if error:
+            return error
+        line = int(line)
+
+        if request.method == "DELETE":
+            expect_type = request.query_params.get("type")
+            expect_name = request.query_params.get("name")
+            if not expect_type or not expect_name:
+                return Response(
+                    {"detail": "Query params 'type' and 'name' of the record are required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            call = lambda zone: zone.delete_record(  # noqa: E731
+                domain.name, line, expect_type=expect_type, expect_name=expect_name
+            )
+            message = "Record deleted."
+        else:
+            serializer = serializers.ZoneRecordUpdateSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = _record_kwargs(serializer.validated_data)
+            call = lambda zone: zone.update_record(domain.name, line, **data)  # noqa: E731
+            message = "Record updated."
+
+        try:
+            with _client() as client:
+                call(ZoneService(client))
+        except CPanelError as exc:
+            return _error_response(exc, domain.name)
+        return Response({"detail": message})
