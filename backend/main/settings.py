@@ -89,12 +89,45 @@ TEMPLATES = [
 WSGI_APPLICATION = "main.wsgi.application"
 ASGI_APPLICATION = "main.asgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-    },
-}
+DB_ENGINE = os.environ.get("DB_ENGINE", "sqlite").strip().lower()
+
+if DB_ENGINE == "mysql":
+    required_mysql_settings = ("MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD")
+    missing_mysql_settings = [
+        name for name in required_mysql_settings if not os.environ.get(name)
+    ]
+    if missing_mysql_settings:
+        raise ImproperlyConfigured(
+            "Set the following in backend/.env for MySQL: "
+            + ", ".join(missing_mysql_settings)
+        )
+
+    mysql_options = {"charset": "utf8mb4", "connect_timeout": 5}
+    mysql_ssl_ca = os.environ.get("MYSQL_SSL_CA", "").strip()
+    if mysql_ssl_ca:
+        mysql_options["ssl"] = {"ca": mysql_ssl_ca}
+        mysql_options["ssl_mode"] = "VERIFY_IDENTITY"
+
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.mysql",
+            "NAME": os.environ["MYSQL_DATABASE"],
+            "USER": os.environ["MYSQL_USER"],
+            "PASSWORD": os.environ["MYSQL_PASSWORD"],
+            "HOST": os.environ.get("MYSQL_HOST", "").strip() or "127.0.0.1",
+            "PORT": os.environ.get("MYSQL_PORT", "").strip() or "3306",
+            "OPTIONS": mysql_options,
+        },
+    }
+elif DB_ENGINE == "sqlite":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        },
+    }
+else:
+    raise ImproperlyConfigured("DB_ENGINE must be sqlite or mysql.")
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

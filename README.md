@@ -5,6 +5,7 @@ Fireploy is a Django and Next.js hosting dashboard. The workspace includes a tem
 ## Run locally
 
 Use Python 3.13 or 3.14 and Node.js 26.14.0.
+On Debian or Ubuntu, install `build-essential`, `pkg-config`, `default-libmysqlclient-dev`, and the development headers for your Python installation before installing the backend requirements.
 
 ```bash
 python3 -m venv backend/venv
@@ -29,6 +30,12 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 | `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
 
 Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
+
+### Django application database
+
+SQLite is the local default. The backend requirements install the MySQL driver. To use an existing MySQL server, set `DB_ENGINE=mysql` and the `MYSQL_*` settings in `backend/.env`. `MYSQL_SSL_CA` enables server identity verification for TLS. Review the migration plan before applying migrations and restart Django after changing the environment. See [MySQL setup](README.txt) for the migration commands.
+
+Existing SQLite accounts and projects require a separate data migration.
 
 ## Demo without Django
 

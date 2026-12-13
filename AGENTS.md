@@ -19,7 +19,7 @@ Last updated: 2026-12-13.
 - The authenticated dashboard lets users create server-backed projects from templates and keeps device-local drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. Staff manage the platform catalog and shared cPanel domains, subdomains, DNS records and MySQL databases. The backend records pending deployment requests. App deployment execution and per-user domain management are unfinished.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
-- `backend/`: Django project `main`, app `hosting`, SQLite development database, local Python virtual environment at `backend/venv/`.
+- `backend/`: Django project `main`, app `hosting`, SQLite by default or an existing MySQL database via backend environment settings. The local Python virtual environment is at `backend/venv/`.
 - `frontend/`: Next.js App Router, JavaScript/JSX, Tailwind CSS, ESLint, self-hosted fonts.
 - `frontend/app/[locale]/`: locale-aware pages and root layout; `frontend/messages/`: complete English, Arabic, French, and Spanish dictionaries; `frontend/proxy.js`: public locale routing.
 - `dev.py`: standard-library launcher for both development servers.
@@ -48,10 +48,11 @@ Current pinned versions:
 | Radix UI / Lucide React | 1.8.4 / 1.91.0 |
 | Component utilities | `cn` 0.5.2, class-variance-authority 0.7.1, tw-animate-css 1.4.0 |
 | cPanel HTTP/HTML dependencies | requests 2.34.2, beautifulsoup4 4.15.0 |
+| Django MySQL driver | mysqlclient 2.3.2 |
 
 - Check `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json` for the installed dependency declarations.
 - Keep Django and Node on supported LTS lines and Next.js on a stable release. Before a requested upgrade, verify versions from official release sources and check compatibility. Do not upgrade unrelated dependencies during another task.
-- Keep Python dependencies in `requirements.txt`. Keep npm dependency declarations and the lockfile synchronized; use `npm ci` on existing checkouts.
+- Keep all Python dependencies, including the MySQL driver, in `backend/requirements.txt`. Keep npm dependency declarations and the lockfile synchronized; use `npm ci` on existing checkouts.
 
 ## Development commands
 
@@ -88,6 +89,9 @@ python -m venv backend/venv
 
 Backend setup/update, Linux:
 
+Install the MySQL client development libraries, compiler tools, pkg-config and
+the headers for your Python installation before installing requirements.
+
 ```bash
 python3 -m venv backend/venv
 backend/venv/bin/python -m pip install -r backend/requirements.txt
@@ -118,7 +122,7 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - Preserve the existing Django User model and user/database records. Do not replace the user model or recreate the database as a shortcut.
 - Model changes require migrations. Generate them with `manage.py makemigrations`, inspect them, include them with the change, and apply/test them as appropriate.
 - Migration `main.0002_hosting_catalog_and_projects` adds the catalog, project, deployment and domain models. The current Project and Deployment tables are `main_hosting_project` and `main_hosting_deployment` so older databases keep their separate `main_project` and `main_deployment` tables and rows. This migration does not import legacy rows into the current models.
-- SQLite is the development default. Use the MySQL configuration documented in `README.txt` when switching databases; migrations do not transfer existing SQLite data.
+- SQLite is the development default. Set `DB_ENGINE=mysql` with private `MYSQL_*` configuration to use an existing Fireploy database. Use a dedicated database and login, utf8mb4, verified TLS with `MYSQL_SSL_CA` when configured, and strict SQL mode. Review migration plans before applying them. Schema migrations do not transfer existing SQLite data.
 - Keep `seed_demo` repeatable. It creates/fetches the `Hello from Django` sample item.
 - Keep `CorsMiddleware` before `CommonMiddleware` and preserve the allauth account middleware.
 - `/api/health/` reports application liveness. `/api/items/` permits public reads and authenticated writes with session/CSRF protection.
@@ -276,6 +280,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ## Environment files and generated files
 
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
+- Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
 - `backend/init_env.py` creates a random secret only when `.env` is absent. Preserve existing user values when adding missing configuration.
@@ -322,6 +327,8 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Backend requirements, setup guides, snapshot | Consolidated mysqlclient 2.3.2 into the standard backend requirements file and documented Linux build prerequisites. | Requirements dry run, pip dependency consistency, mysqlclient import and Django system checks passed. |
+| 2026-12-13 | Django database settings, MySQL driver, environment example, guides, snapshot | Added environment-based selection for an existing MySQL database, optional CA verification and a pinned mysqlclient dependency. SQLite remains the local default. | All 61 backend tests passed on SQLite. Django system checks and migration consistency passed. Installed and imported mysqlclient 2.3.2 and verified MySQL backend options, TLS parameters and configuration errors without a server connection. |
 | 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
 | 2026-12-13 | Staff catalog, project workspace, API serializers, auth form, four languages, guides, snapshot | Added staff dashboard catalog management and a Projects screen for template-based ZIP and Git project creation. Preserved device-local drafts and used POST for the auth form fallback. | ESLint, frontend test suite, Next.js production build, Django system and migration checks, and all 60 backend tests passed. Chromium with an isolated Django database verified catalog create/edit, denied member catalog writes, ZIP/Git project creation, drafts, mobile and Arabic RTL. |
 | 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
@@ -330,5 +337,3 @@ npm --prefix frontend run build
 | 2026-12-13 | Account signals, cPanel workspaces, retry command, guides, snapshot | Create `website-1` and `website-2` for verified accounts on cPanel. Preserve email verification on provider failure and support safe retries for existing verified users. | Django system check and all 59 backend tests passed. Migration check detected no changes. Mocked cPanel tests verified paths, verification and OAuth triggers, and retry after partial creation. |
 | 2026-12-12 | Django auth settings, authentication tests, environment example, guides, snapshot | Disabled only failed-login lockouts when DEBUG=True, preserving production defaults/messages and all other rate limits; development ignores existing failed-login cache entries. | Django system check and all 57 backend tests passed, including repeated invalid development attempts followed by correct login, production lockout enforcement, and switching to development without flushing the existing lockout cache. |
 | 2026-12-12 | `AGENTS.md`, generated source snapshot | Audited and consolidated accumulated changes into a maintained implementation/file map and complete hosting API reference; recorded dependency versions, launcher port checks, feature boundaries and all backend test modules alongside existing dashboard/account/DNS layout rules. | Documentation-only review against current source, route declarations, dependency manifests and referenced paths; verified source-snapshot consistency and whitespace. No application tests rerun for this prose-only update. |
-| 2026-12-12 | Dashboard account dropdown/avatar, settings/language dialogs, navigation/logout, four-language copy, guides, snapshot | Replaced separate dashboard language/Sign out controls with one rounded shadcn account menu; added read-only account details/security link and an Apply/Cancel language modal with URL preservation. | ESLint, 5 frontend tests and production build passed. Mocked browser checks passed in four languages at 390/1440px for keyboard settings/focus return, localized reset links, language apply/cancel and query/hash preservation, RTL, CSRF logout failure/retry, and retained public language controls. English desktop menu/Arabic mobile modal visually reviewed. |
-| 2026-12-12 | DNS edit/create form, shared dialog width constraints, long-value previews, four-language hints, guides, snapshot | Redesigned DNS forms with a wider desktop dialog, responsive fields, wrapping fixed-sizing TXT/DKIM textarea, compact TTL block and clear actions; constrained form/fieldset widths and clamped table previews without truncating actual record data. | ESLint, 5 frontend tests and production build passed. Mocked browser tests covered 4KB+ DKIM values in four languages at 320/390/560/1440px, no horizontal overflow, reachable actions at short viewport heights, unchanged TXT payload/snapshot on save, and full hosting workflow regression; English desktop/Arabic mobile screenshots reviewed. |

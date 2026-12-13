@@ -165,6 +165,10 @@ Using the venv's Python directly avoids PowerShell activation-policy changes.
 Optional activation, if your policy allows it: .\backend\venv\Scripts\Activate.ps1
 Use npm.cmd and npx.cmd in PowerShell to avoid npm.ps1 execution-policy issues.
 
+On Debian or Ubuntu, install build-essential, pkg-config,
+default-libmysqlclient-dev and the headers for your Python installation before
+installing backend requirements. These build dependencies are for mysqlclient.
+
 Linux Bash: start in <project_root>, then run in order:
 
   node --version
@@ -287,43 +291,36 @@ session cookies and CSRF protection. Items remain shared demo data; add ownershi
 rules for private data. The admin retains Django's session/CSRF protection.
 The health endpoint reports application liveness.
 
-D. Switching development SQLite to MySQL
-----------------------------------------
-SQLite requires no separate database server. To switch, provision a MySQL
-database and user, install mysqlclient in the backend venv, and record that
-dependency in requirements.txt. Example, using the active venv:
+D. Connecting Django to an existing MySQL server
+-----------------------------------------------
+SQLite is the default for local development. To connect Django to an existing
+MySQL server, provision a dedicated application database and user. Use an
+utf8mb4 database with InnoDB tables and a server running in strict SQL mode.
+The application database login is separate from the shared cPanel login.
 
-  python -m pip install "mysqlclient>=2.2.1,<3"
+The standard backend/requirements.txt installation includes mysqlclient.
 
-On Windows without venv activation, use .\venv\Scripts\python.exe instead.
-mysqlclient may require native development libraries and compiler tools on
-Linux, or a compatible wheel/build environment on Windows.
+Set these values in backend/.env using the existing database credentials:
 
-Add these values to backend/.env, replacing the example password:
-
+  DB_ENGINE=mysql
   MYSQL_DATABASE=fireploy
   MYSQL_USER=fireploy
   MYSQL_PASSWORD=replace-with-your-database-password
   MYSQL_HOST=127.0.0.1
   MYSQL_PORT=3306
 
-Replace the entire DATABASES assignment in backend/main/settings.py with:
+For verified TLS, set MYSQL_SSL_CA to the path of the server CA PEM file and
+use the hostname in the certificate. Keep credentials in the backend environment.
+Review the migration plan before applying it to the chosen database:
 
-  DATABASES = {
-      "default": {
-          "ENGINE": "django.db.backends.mysql",
-          "NAME": os.environ["MYSQL_DATABASE"],
-          "USER": os.environ["MYSQL_USER"],
-          "PASSWORD": os.environ["MYSQL_PASSWORD"],
-          "HOST": os.environ.get("MYSQL_HOST", "127.0.0.1"),
-          "PORT": os.environ.get("MYSQL_PORT", "3306"),
-          "OPTIONS": {"charset": "utf8mb4"},
-      },
-  }
+  backend/venv/bin/python backend/manage.py check --database default
+  backend/venv/bin/python backend/manage.py migrate --plan
+  backend/venv/bin/python backend/manage.py migrate
 
-Then run python manage.py migrate and python manage.py seed_demo. Migrations
-create the schema in MySQL; existing SQLite data needs a separate export/import.
-Configure the database with utf8mb4 and strict SQL mode. See Django's MySQL notes:
+Restart Django to load the new settings. Migration creates or updates the
+MySQL schema. Copy existing accounts and projects in a separate data migration
+before relying on them in MySQL. Use DB_ENGINE=sqlite to open the existing local
+SQLite database again. See Django's MySQL notes:
 https://docs.djangoproject.com/en/5.2/ref/databases/#mysql-notes
 
 E. Run both servers, then test the connection
