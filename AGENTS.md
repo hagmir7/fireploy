@@ -41,7 +41,7 @@ Current pinned versions:
 | Node.js LTS | 26.14.0, recorded in `.nvmrc` |
 | Next.js stable | 16.5.1 |
 | React / React DOM | 19.3.1 |
-| Tailwind CSS / Turbopack loader | 4.3.3 |
+| Tailwind CSS / Turbopack loader / PostCSS plugin | 4.3.3 |
 | ESLint | 9.39.5, compatible with the bundled plugins' declared peers |
 | Fontsource packages | Inter, Noto Sans Arabic, Tajawal; 5.3.1 |
 | Dashboard components | shadcn/ui New York, JavaScript source in `frontend/components/ui/` |
@@ -76,6 +76,7 @@ python3 dev.py
 - The launcher checks ports 3000 and 8000 before starting and exits with a clear message if either is occupied; it does not replace an existing process.
 - The launcher uses `backend/venv` automatically. On Windows it prefers `.tools/node-v26.14.0-win-x64/node.exe` when present, otherwise Node from `PATH`.
 - Use the same frontend hostname throughout an authentication session. Do not stop or replace a user's existing server merely to run a check.
+- Use `npm run build:cpanel` from `frontend/` for hosts whose native Next.js SWC bindings cannot load. The script builds with Webpack and packages the standalone server and static assets for the cPanel startup file `frontend/server.js`. Set `DJANGO_API_ORIGIN` to the appropriate backend origin before this build so the generated rewrites use it.
 
 Backend setup/update, Windows:
 
@@ -263,7 +264,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 
 ## Styling and fonts
 
-- Use Tailwind CSS. Keep the `@tailwindcss/turbopack` CSS loader in `frontend/next.config.mjs` and `@import "tailwindcss"` in `frontend/app/globals.css`.
+- Use Tailwind CSS. The standard build uses the `@tailwindcss/turbopack` loader. The cPanel Webpack build uses `@tailwindcss/postcss` through `frontend/postcss.config.mjs`. Keep `@import "tailwindcss"` in `frontend/app/globals.css` for both.
 - Preserve these exact font stacks and their ordering unless the user requests a change:
 
 ```css
@@ -327,6 +328,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | cPanel frontend build, Tailwind PostCSS, demo boundary, guides, snapshot | Added a Webpack cPanel build that packages standalone Next.js output and static assets when native SWC is unavailable. | WASM-only Webpack and standard Turbopack builds passed. The standalone entrypoint served the Arabic RTL page, compiled Tailwind CSS and a WOFF2 font. ESLint, contract typecheck and frontend tests passed. |
 | 2026-12-13 | Backend requirements, setup guides, snapshot | Consolidated mysqlclient 2.3.2 into the standard backend requirements file and documented Linux build prerequisites. | Requirements dry run, pip dependency consistency, mysqlclient import and Django system checks passed. |
 | 2026-12-13 | Django database settings, MySQL driver, environment example, guides, snapshot | Added environment-based selection for an existing MySQL database, optional CA verification and a pinned mysqlclient dependency. SQLite remains the local default. | All 61 backend tests passed on SQLite. Django system checks and migration consistency passed. Installed and imported mysqlclient 2.3.2 and verified MySQL backend options, TLS parameters and configuration errors without a server connection. |
 | 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
@@ -336,4 +338,3 @@ npm --prefix frontend run build
 | 2026-12-13 | Workspace service, Django settings, tests, guides, snapshot | Added an optional local workspace root for testing alongside cPanel. Each destination is attempted independently. | All 60 backend tests passed, including creation under a temporary local root and cPanel provisioning despite a local filesystem error. Django system and migration checks passed. A read-only cPanel check found both site directories for user 2. |
 | 2026-12-13 | Account signals, cPanel workspaces, retry command, guides, snapshot | Create `website-1` and `website-2` for verified accounts on cPanel. Preserve email verification on provider failure and support safe retries for existing verified users. | Django system check and all 59 backend tests passed. Migration check detected no changes. Mocked cPanel tests verified paths, verification and OAuth triggers, and retry after partial creation. |
 | 2026-12-12 | Django auth settings, authentication tests, environment example, guides, snapshot | Disabled only failed-login lockouts when DEBUG=True, preserving production defaults/messages and all other rate limits; development ignores existing failed-login cache entries. | Django system check and all 57 backend tests passed, including repeated invalid development attempts followed by correct login, production lockout enforcement, and switching to development without flushing the existing lockout cache. |
-| 2026-12-12 | `AGENTS.md`, generated source snapshot | Audited and consolidated accumulated changes into a maintained implementation/file map and complete hosting API reference; recorded dependency versions, launcher port checks, feature boundaries and all backend test modules alongside existing dashboard/account/DNS layout rules. | Documentation-only review against current source, route declarations, dependency manifests and referenced paths; verified source-snapshot consistency and whitespace. No application tests rerun for this prose-only update. |

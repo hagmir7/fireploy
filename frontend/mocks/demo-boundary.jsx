@@ -2,4 +2,8 @@
 
 import dynamic from "next/dynamic";
 
-export default dynamic(() => import("./demo-provider"), { ssr: false });
+const DemoBoundary = process.env.NODE_ENV === "development"
+  ? dynamic(() => import("./demo-provider"), { ssr: false })
+  : null;
+
+export default DemoBoundary;

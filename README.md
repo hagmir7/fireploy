@@ -59,6 +59,17 @@ npm run test:e2e
 
 Playwright starts the demo on port 3137. The typecheck covers the workspace contract, response schemas and polling scheduler in the project's JavaScript stack.
 
+## Build on cPanel
+
+If Next.js reports a missing glibc version and falls back to WebAssembly, use the Webpack build from `frontend/`:
+
+```bash
+npm ci --include=dev
+npm run build:cpanel
+```
+
+The build packages the standalone server, CSS, JavaScript, fonts, and public assets. Set `DJANGO_API_ORIGIN` before building so the generated API rewrites point to your Django service. In the cPanel Node.js app, use `server.js` as the startup file and restart the app after a successful build.
+
 ## Layout
 
 - `frontend/app/[locale]/dashboard/` loads the authenticated workspace.

@@ -9,6 +9,7 @@
     "dev": "next dev",
     "dev:demo": "node scripts/demo.mjs",
     "build": "next build",
+    "build:cpanel": "node scripts/build-cpanel.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/*.test.mjs",
@@ -31,6 +32,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "@tailwindcss/postcss": "4.3.3",
     "@tailwindcss/turbopack": "4.3.3",
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.1",

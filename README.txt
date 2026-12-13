@@ -325,6 +325,16 @@ https://docs.djangoproject.com/en/5.2/ref/databases/#mysql-notes
 
 E. Run both servers, then test the connection
 --------------------------------------------
+For a cPanel production build where Next.js falls back to WebAssembly
+because native SWC cannot load, run from frontend/:
+
+  npm ci --include=dev
+  npm run build:cpanel
+
+Set DJANGO_API_ORIGIN before building so the production rewrites use your
+Django service. Use server.js as the Node.js application startup file.
+The script uses Webpack and packages the standalone server and static assets.
+
 Start both servers with one command from <project_root>:
 
 Windows PowerShell:
