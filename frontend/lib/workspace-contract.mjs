@@ -4,6 +4,7 @@ export const routes = {
   templates: "templates/",
   projects: "projects/",
   projectDomainOptions: "projects/domain-options/",
+  workspaceDatabases: "workspace-databases/",
   deployments: "deployments/",
   domains: "domains/",
   cpanelDomains: "cpanel/domains",

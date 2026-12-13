@@ -14,6 +14,7 @@ import { dashboardPath, dashboardProjectPath } from "@/lib/workspace-routes.mjs"
 import { DomainAttachments } from "./owned-domains-panel";
 import DeploymentsPanel from "./deployments-panel";
 import ProjectWizard from "./project-wizard";
+import ProjectDatabaseField from "./project-database-field";
 import { CopyButton, StatusBadge, WorkspaceTabs } from "./workspace-controls";
 import { Confirm, Feedback, Input, ListState, Panel, ResourceSearch, useCollection, useOperation } from "./shared";
 
@@ -23,6 +24,7 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
   const domains = useCollection(ownedDomainsEnabled && tab === "overview" ? routes.domains : null);
   const owner = project.owner ?? (user.is_staff ? null : user.id);
   const git = project.git_sync;
+  const [database, setDatabase] = useState(project.database ? String(project.database) : "");
 
   function syncSource() {
     operation.run(async notice => {
@@ -51,6 +53,17 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
     const name = new FormData(event.currentTarget).get("name").trim();
     operation.run(async notice => {
       const { body } = await hostingRequest(itemRoute(routes.projects, project.uuid), { method: "PATCH", data: { name } });
+      update(body);
+      notice(t("manage.saved"));
+    });
+  }
+
+  function saveDatabase(event) {
+    event.preventDefault();
+    operation.run(async notice => {
+      const { body } = await hostingRequest(itemRoute(routes.projects, project.uuid), {
+        method: "PATCH", data: { database: database || null },
+      });
       update(body);
       notice(t("manage.saved"));
     });
@@ -116,6 +129,11 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
         <Input label={t("project.name")} name="name" required defaultValue={project.name} maxLength={150} error={operation.fields.name} />
         <Button type="submit" size="sm">{t("manage.save")}</Button>
       </fieldset></form>
+      {String(owner) === String(user.id) && <form onSubmit={saveDatabase}><fieldset disabled={operation.busy} className="space-y-3 border-t pt-3">
+        <ProjectDatabaseField value={database} onChange={setDatabase} required={project.database_required}
+          error={operation.fields.database} operation={operation} />
+        <Button type="submit" size="sm" disabled={project.database_required && !database}>{t("database.saveProject")}</Button>
+      </fieldset></form>}
       <Feedback operation={operation} />
       <div className="space-y-2 border-t pt-3">
         <p className="text-sm text-muted-foreground">{t("contract.fileWarning")}</p>

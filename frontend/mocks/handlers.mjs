@@ -5,17 +5,21 @@ export function createDemoHandlers({ staff = false } = {}) {
   const user = { id: 1, email: staff ? "staff@example.test" : "member@example.test", is_staff: staff };
   const now = () => new Date().toISOString();
   const categories = [{ id: 1, name: "Frontend", icon: "Globe2", description: "Web interfaces" }];
-  const technologies = [{ id: 1, name: "Node.js", description: "JavaScript runtime" }];
+  const technologies = [{ id: 1, name: "Node.js", description: "JavaScript runtime" },
+    { id: 2, name: "PHP", description: "PHP runtime" }];
   const templates = [{ id: 1, name: "Static site", category: 1, technology: 1, icon: "FileCode",
-    description: "A simple HTML project", deploy_config: { document_root: "", required_files: ["index.html"] } }];
+    description: "A simple HTML project", deploy_config: { document_root: "", required_files: ["index.html"] } },
+  { id: 2, name: "Laravel", category: 1, technology: 2, icon: "FileCode",
+    description: "A PHP application", deploy_config: { document_root: "public", required_files: ["artisan"], requires_database: true } }];
   const projects = [];
+  const workspaceDatabases = [];
   const deployments = [];
   const domains = [];
   const cpanel = [];
   const records = new Map();
   const settings = new Map();
   const attempts = new Map();
-  let sequence = 1;
+  let sequence = 2;
   let signedIn = true;
 
   const json = (value, status = 200) => HttpResponse.json(value, { status });
@@ -116,6 +120,16 @@ export function createDemoHandlers({ staff = false } = {}) {
     ...catalog("template-categories", categories, row => row, id => templates.some(row => row.category === id)),
     ...catalog("technologies", technologies, row => row, id => templates.some(row => row.technology === id) || projects.some(row => row.technology === id)),
     ...catalog("templates", templates, templateRow, id => projects.some(row => row.template === id)),
+    http.get("/api/workspace-databases/", () => json({ results: workspaceDatabases })),
+    http.post("/api/workspace-databases/", async ({ request }) => {
+      const { label, kind, host, port, name, username } = await request.json();
+      if (!label || workspaceDatabases.some(row => row.label === label)) return json({ label: ["Choose another label."] }, 400);
+      const id = nextId();
+      const row = { id, label, kind, host: host || "localhost", port: Number(port || 3306),
+        name: name || `demo_db_${id}`, username: username || `demo_db_${id}` };
+      workspaceDatabases.push(row);
+      return json(row, 201);
+    }),
     http.get("/api/projects/domain-options/", () => json({ platform_domain: "sites.example.test" })),
     http.get("/api/projects/", () => json({ results: projects.map(projectRow) })),
     http.post("/api/projects/", async ({ request }) => {
@@ -123,6 +137,8 @@ export function createDemoHandlers({ staff = false } = {}) {
       const data = multipart ? Object.fromEntries(await request.formData()) : await request.json();
       const template = find(templates, data.template);
       if (!template) return json({ template: ["Select a template."] }, 400);
+      const database = find(workspaceDatabases, data.database);
+      if (!database && template.deploy_config?.requires_database) return json({ database: ["Choose a database."] }, 400);
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
       if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
@@ -133,7 +149,8 @@ export function createDemoHandlers({ staff = false } = {}) {
       const id = nextId();
       const publicRoot = template.deploy_config?.document_root?.split("/").filter(part => part && part !== ".").join("/");
       const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
-        template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
+        template: template.id, database: database?.id ?? null, database_required: !!template.deploy_config?.requires_database,
+        source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
         docroot: domain ? [`www/users/${user.id}/project-${id}`, publicRoot].filter(Boolean).join("/") : "",
         default_domain_status: domain ? "active" : null,
@@ -175,8 +192,16 @@ export function createDemoHandlers({ staff = false } = {}) {
       }
       if (request.method === "PATCH") {
         const data = await request.json();
-        if (!data.name?.trim() || byName(projects, data, row.id)) return json({ name: ["Enter a unique name."] }, 400);
-        Object.assign(row, { name: data.name, updated_at: now() });
+        if ("name" in data) {
+          if (!data.name?.trim() || byName(projects, data, row.id)) return json({ name: ["Enter a unique name."] }, 400);
+          row.name = data.name;
+        }
+        if ("database" in data) {
+          const database = find(workspaceDatabases, data.database);
+          if (!database && (row.database_required || data.database !== null)) return json({ database: ["Choose a database."] }, 400);
+          row.database = database?.id ?? null;
+        }
+        row.updated_at = now();
       }
       return json(projectRow(row));
     }),

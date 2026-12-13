@@ -13,7 +13,7 @@ import zipfile
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
@@ -21,7 +21,8 @@ from django.db import close_old_connections
 from django.utils import timezone
 from filelock import FileLock, Timeout
 
-from .models import Deployment, Domain, Project
+from .database_credentials import connection_environment, dotenv_value, write_database_environment
+from .models import Deployment, Domain, Project, UserDatabase
 from .services.git_source import GitSyncError, _git, github_url, private_source_root
 from .services.project_domains import configure_default_domain, platform_domain
 from .services.workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
@@ -51,7 +52,7 @@ def _log(deployment, text):
     deployment.save(update_fields=["logs"])
 
 
-def _run(deployment, args, cwd, env, label):
+def _run(deployment, args, cwd, env, label, redactions=()):
     _log(deployment, f"Running {label}")
     with tempfile.NamedTemporaryFile() as output, open(output.name, "rb") as reader:
         with subprocess.Popen(
@@ -63,13 +64,13 @@ def _run(deployment, args, cwd, env, label):
                     code = process.wait(timeout=1)
                     break
                 except subprocess.TimeoutExpired:
-                    _read_output(deployment, reader)
+                    _read_output(deployment, reader, redactions)
             else:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-                _read_output(deployment, reader)
+                _read_output(deployment, reader, redactions, final=True)
                 raise DeployError(f"Timed out during {label}.")
-            _read_output(deployment, reader)
+            _read_output(deployment, reader, redactions, final=True)
             reader.seek(max(0, reader.seek(0, os.SEEK_END) - 20_000))
             result = reader.read().decode(errors="replace").strip()
     if code != 0:
@@ -77,11 +78,22 @@ def _run(deployment, args, cwd, env, label):
     return result
 
 
-def _read_output(deployment, reader):
+def _read_output(deployment, reader, redactions=(), final=False):
     position = reader.tell()
     end = reader.seek(0, os.SEEK_END)
-    reader.seek(max(position, end - 20_000))
-    text = reader.read(20_000).decode(errors="replace")
+    start = max(position, end - 20_000)
+    reader.seek(start)
+    data = reader.read(20_000)
+    if redactions:
+        # Work on complete lines so a password split between polls stays private.
+        boundary = len(data) if final else data.rfind(b"\n") + 1
+        reader.seek(start + boundary)
+        data = data[:boundary]
+        if start > position:
+            data = data.partition(b"\n")[2]
+        for secret in redactions:
+            data = data.replace(secret, b"[redacted]")
+    text = data.decode(errors="replace")
     if text:
         deployment.logs = (deployment.logs + text)[-MAX_LOG_CHARS:]
         deployment.save(update_fields=["logs"])
@@ -166,6 +178,19 @@ def _run_steps(deployment, root, scratch):
     env = {key: os.environ[key] for key in SAFE_ENV_KEYS if key in os.environ}
     env.update(cfg.get("env_defaults") or {})
     env.update(HOME=str(scratch), TMPDIR=str(scratch))
+    database_id = cfg.get("database_id", deployment.project.database_id)
+    database = UserDatabase.objects.filter(pk=database_id, owner=deployment.project.owner_id).first() if database_id else None
+    if database is None and (database_id or cfg.get("requires_database")):
+        raise DeployError("Select an owned database in Project Settings before deploying this template.")
+    if database and _inside(root, public_root) == root.resolve():
+        raise DeployError("Set the template document root to a public subdirectory before deploying with a database.")
+    values = connection_environment(database) if database else {}
+    env.update(values)
+    password = values.get("DB_PASSWORD")
+    redactions = ()
+    if password:
+        variants = {password, dotenv_value(password)[1:-1], quote(password, safe="")}
+        redactions = tuple(item.encode() for item in sorted(variants, key=len, reverse=True))
     runtime = cfg.get("runtime_version")
     if runtime:
         technology = deployment.project.technology.name.casefold()
@@ -177,15 +202,23 @@ def _run_steps(deployment, root, scratch):
             args = ["python3", "--version"]
         else:
             raise DeployError("The worker cannot verify the configured runtime for this technology.")
-        installed = _run(deployment, args, root, env, "runtime version check")
+        installed = _run(deployment, args, root, env, "runtime version check", redactions)
         if not re.search(rf"(?<![0-9.])v?{re.escape(runtime)}(?:\.|$)", installed):
             raise DeployError(f"The worker does not have the template's required runtime {runtime}.")
+
+    if values:
+        write_database_environment(root, values)
+        if (root / "artisan").is_file():
+            _inside(root, PurePosixPath("bootstrap/cache/config.php")).unlink(missing_ok=True)
 
     for group in COMMAND_GROUPS:
         commands = cfg.get(group, [])
         for index, command in enumerate(commands, 1):
             label = f"{group.removesuffix('_commands').replace('_', ' ')} step {index}/{len(commands)}"
-            _run(deployment, ["bash", "-e", "-o", "pipefail", "-c", command], root, env, label)
+            _run(deployment, ["bash", "-e", "-o", "pipefail", "-c", command], root, env, label, redactions)
+
+    if values:
+        write_database_environment(root, values)
 
     if not _inside(root, public_root).is_dir():
         raise DeployError(f"Document root does not exist: {public_root}")
@@ -362,6 +395,7 @@ def reconcile_deployments(project):
 
 def start_deployment(project):
     snapshot = project.template.deploy_config.snapshot()
+    snapshot["database_id"] = project.database_id
     try:
         approved = _approved_source(project)
         _workspace(project)

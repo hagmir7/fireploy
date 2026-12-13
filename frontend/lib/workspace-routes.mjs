@@ -1,6 +1,7 @@
 const sections = {
   projects: "projects",
   "my-domains": "ownedDomains",
+  "my-databases": "myDatabases",
   drafts: "drafts",
   templates: "templates",
   categories: "categories",

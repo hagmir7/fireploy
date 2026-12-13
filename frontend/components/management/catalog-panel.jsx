@@ -43,6 +43,10 @@ function TemplateFields({ row, categories, technologies, errors }) {
       <Field label={t("catalog.requiredFiles")} hint={t("catalog.requiredHint")} error={errors["deploy_config.required_files"]}>
         <Textarea name="required_files" dir="ltr" rows={3} defaultValue={row?.deploy_config?.required_files?.join("\n")} />
       </Field>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="requires_database" defaultChecked={row?.deploy_config?.requires_database} />
+        {t("database.required")}
+      </label>
     </>
   );
 }
@@ -73,6 +77,7 @@ function CatalogEditor({ kind, editor, operation, base, refresh, onClose }) {
       data.deploy_config = {
         document_root: form.get("document_root").trim(),
         required_files: form.get("required_files").split("\n").map(value => value.trim()).filter(Boolean),
+        requires_database: form.has("requires_database"),
       };
     }
 

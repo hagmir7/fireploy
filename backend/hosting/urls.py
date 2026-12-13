@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .database_views import UserDatabasesView
 from .mysql_views import MySQLDatabasesView
 from .views import (
     DeploymentViewSet,
@@ -50,6 +51,7 @@ urlpatterns = [
     path("health/", health, name="health"),
     # MySQL
     *slash_optional("mysql/databases", MySQLDatabasesView, "mysql-databases"),
+    *slash_optional("workspace-databases", UserDatabasesView, "workspace-databases"),
     *slash_optional("domains", DomainCreateView, "domain-create"),
     *slash_optional("domains/<str:domain>/docroot", DomainDocrootView, "domain-docroot"),
     *slash_optional("domains/<str:domain>", DomainDeleteView, "domain-delete"),

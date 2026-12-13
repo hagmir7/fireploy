@@ -14,7 +14,8 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .models import DeployConfig, Deployment, Project, Technology, Template, TemplateCategory
+from .database_credentials import encrypt_password
+from .models import DeployConfig, Deployment, Project, Technology, Template, TemplateCategory, UserDatabase
 
 
 @skipUnless(shutil.which("bash"), "Deployment worker requires Bash")
@@ -67,8 +68,19 @@ class DeploymentWorkerTests(TestCase):
         archive = io.BytesIO()
         with ZipFile(archive, "w") as files:
             files.writestr("site/public/index.php", "<?php echo 'test';")
+            files.writestr("site/artisan", "<?php")
+            files.writestr("site/bootstrap/cache/config.php", "<?php return [];")
+            files.writestr("site/.env.example", "APP_KEY=existing\nDB_USERNAME=root\nDB_PASSWORD=\n")
         contents = archive.getvalue()
         self.project.source_archive.save("site.zip", SimpleUploadedFile("site.zip", contents))
+        self.project.database = UserDatabase.objects.create(
+            owner=self.user, kind=UserDatabase.Kind.EXTERNAL, label="Project DB", host="db.example.test",
+            name="filetools", username="project_user", encrypted_password=encrypt_password("fixture-db-password"),
+        )
+        self.project.save(update_fields=["database"])
+        self.config.requires_database = True
+        self.config.post_deploy_commands = ['[ "$DB_USERNAME" = project_user ] && printf "%s\n" "$DB_PASSWORD"']
+        self.config.save(update_fields=["requires_database", "post_deploy_commands"])
         cgi_bin = self.project.workspace_path / "cgi-bin"
         cgi_bin.mkdir()
         previous = Deployment.objects.create(project=self.project)
@@ -86,7 +98,14 @@ class DeploymentWorkerTests(TestCase):
         self.assertIn("build step 1/1", deployment.logs)
         self.assertIn("post deploy step 1/1", deployment.logs)
         self.assertEqual((self.project.workspace_path / "public/build.txt").read_text(), "template\n")
-        self.assertEqual((self.project.workspace_path / ".env").read_text(), "APP_KEY=fixture\n")
+        environment = self.project.workspace_path / ".env"
+        self.assertIn('DB_USERNAME="project_user"', environment.read_text())
+        self.assertIn('DB_PASSWORD="fixture-db-password"', environment.read_text())
+        self.assertIn("APP_KEY=existing", environment.read_text())
+        self.assertNotIn("DB_USERNAME=root", environment.read_text())
+        self.assertFalse((self.project.workspace_path / "bootstrap/cache/config.php").exists())
+        self.assertNotIn("fixture-db-password", deployment.logs)
+        self.assertIn("[redacted]", deployment.logs)
         self.assertTrue(cgi_bin.is_dir())
 
     @skipUnless(shutil.which("git"), "Requires Git")

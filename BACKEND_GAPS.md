@@ -7,6 +7,7 @@
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
 | Default project domains | When `PLATFORM_DOMAIN` is configured, Django reserves the selected subdomain and maps it to the template's existing public directory inside the project. DNS and TLS readiness are outside this check. | The creation wizard previews the address. The project Overview shows its document root and offers a retry for incomplete setup or template root changes. |
+| Project MySQL | Django supports owner-scoped managed cPanel MySQL and saved external connections. Deployments use the selected credentials. External connectivity is exercised during deployment. | My databases, the project wizard and project Settings offer the connection choices. The demo simulates provisioning. |
 
 ## Assumptions
 

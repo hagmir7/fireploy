@@ -17,6 +17,7 @@ import { Separator } from '@/components/ui/separator'
 import DomainsPanel from './management/domains-panel'
 import ZonesPanel from './management/zones-panel'
 import MySQLPanel from './management/mysql-panel'
+import { UserDatabasesPanel } from './management/project-database-field'
 import CatalogPanel from './management/catalog-panel'
 import ProjectsPanel, { ProjectPagePanel } from './management/projects-panel'
 import OwnedDomainsPanel from './management/owned-domains-panel'
@@ -26,7 +27,8 @@ import { dashboardPath } from '@/lib/workspace-routes.mjs'
 
 const catalogSections = ['templates', 'categories', 'technologies']
 const workspaceGroup = ['manage.workspaceGroup', [
-  ['summary', Gauge], ['projects', Folder], ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
+  ['summary', Gauge], ['projects', Folder], ['myDatabases', Database],
+  ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
 ]]
 
 export default function HostingWorkspace({ user, route }) {
@@ -139,6 +141,8 @@ export default function HostingWorkspace({ user, route }) {
             : <ProjectsPanel onBusy={setBusy} create={route.create} />
         ) : section === 'ownedDomains' && ownedDomainsEnabled ? (
           <OwnedDomainsPanel onBusy={setBusy} />
+        ) : section === 'myDatabases' ? (
+          <UserDatabasesPanel onBusy={setBusy} />
         ) : user.is_staff && catalogSections.includes(section) ? (
           <CatalogPanel key={section} kind={section} onBusy={setBusy} />
         ) : section === 'zones' ? (

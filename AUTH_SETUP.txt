@@ -16,8 +16,9 @@ MySQL/PostgreSQL databases. Drafts are stored on the current device under a
 user-specific key. The separate Projects screen creates server-backed projects
 from platform templates. Staff manage the catalog as well as real domains,
 subdomains, DNS and MySQL through the shared cPanel account.
-Application deployment is not implemented. MySQL creation shows connection
-credentials once; the UI keeps them only in component memory, never storage.
+Approved projects can be deployed directly. Staff MySQL administration shows
+new credentials once in component memory. My databases is scoped to the
+signed-in owner and keeps saved passwords encrypted on the server.
 Authentication/profile data is still checked by Django before the workspace
 mounts. Browser draft records never grant backend permissions.
 

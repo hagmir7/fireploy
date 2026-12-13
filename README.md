@@ -69,7 +69,7 @@ Keep application internals private. Apply server-level protection to the raw che
 
 ### Laravel template
 
-In **Templates**, choose the PHP technology, set **Document root** to `public`, and add the following under **Required files**, one path per line:
+In **Templates**, choose the PHP technology and set **Document root** to `public`. Turn on **Requires a MySQL database** if the project uses MySQL. Add these paths under **Required files**, one per line.
 
 ```text
 artisan
@@ -91,7 +91,13 @@ if grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
 fi
 ```
 
-Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` to the HTTPS site URL in the private `.env`. Fireploy writes the selected connection's `DB_*` values before template commands run and preserves the existing `APP_KEY`. If you deploy manually, set the database credentials in the private `.env`. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+
+### Project MySQL databases
+
+Open **My databases** to create a MySQL database with a dedicated cPanel user or save an external MySQL connection. When a template requires MySQL, the project wizard lets you choose one of your saved connections or add one on the spot. For an existing project, select and save the connection in **Settings → Project database**, then click **Deploy now**. An external MySQL server must accept connections from the deployment and application host. Managed database creation uses the existing cPanel credentials.
+
+Database passwords are stored encrypted using Django's secret key. Preserve that key across releases and keep existing keys in Django's configured fallback list during rotation. Deployment sets the connection for template commands and writes it to the project's private `.env`. Configure a public subdirectory such as `public` and protect the checkout from HTTP access. This is separate from Django's own database configuration. Before releasing the feature, install `backend/requirements.txt` and apply Django migrations.
 
 ### Direct deployments
 

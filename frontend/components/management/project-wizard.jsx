@@ -9,6 +9,7 @@ import { hostingRequest } from "@/lib/hosting-api";
 import { BRANCH_PATTERN, MAX_ZIP_BYTES, SUBDOMAIN_PATTERN, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
 import { EditorDialog, Feedback, Field, Input, ListState, useCollection } from "./shared";
 import { CatalogIcon } from "./workspace-controls";
+import ProjectDatabaseField from "./project-database-field";
 
 export default function ProjectWizard({ operation, onClose, onCreated }) {
   const { t } = useI18n();
@@ -21,6 +22,7 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [name, setName] = useState("");
+  const [database, setDatabase] = useState("");
   const [platformDomain, setPlatformDomain] = useState("");
   const [domainLabel, setDomainLabel] = useState(null);
   const [errors, setErrors] = useState({});
@@ -72,6 +74,11 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
       return;
     }
     const fields = { name: name.trim(), technology: template.technology, template: template.id, source_type: source };
+    if (template.deploy_config?.requires_database && !database) {
+      setErrors({ database: t("database.choose") });
+      return;
+    }
+    if (template.deploy_config?.requires_database) fields.database = database;
     if (platformDomain && selectedLabel) {
       if (!SUBDOMAIN_PATTERN.test(selectedLabel) || selectedLabel.length + platformDomain.length > 252) {
         setErrors({ default_subdomain: t("workspace.defaultDomainInvalid") });
@@ -157,6 +164,8 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
         {step === 2 && <>
           <Input label={t("project.name")} error={fields.name} value={name}
             onChange={event => setName(event.target.value)} required maxLength={150} dir="auto" />
+          {template.deploy_config?.requires_database && <ProjectDatabaseField value={database} onChange={setDatabase}
+            required error={fields.database} operation={operation} />}
           {platformDomain && <div className="space-y-2">
             <Input label={t("workspace.defaultDomain")} error={fields.default_subdomain}
               value={selectedLabel} maxLength={63} dir="ltr" autoCapitalize="none" spellCheck={false}

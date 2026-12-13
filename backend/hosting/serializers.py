@@ -5,7 +5,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .exceptions import CPanelValidationError
-from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
+from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory, UserDatabase
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
 from .services.project_domains import default_domain_docroot, platform_domain
 from .services.subdomains import LABEL_RE
@@ -112,7 +112,7 @@ class TemplateSourceConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DeployConfig
-        fields = ["document_root", "required_files"]
+        fields = ["document_root", "required_files", "requires_database"]
 
     def validate_document_root(self, value):
         self.validate_relative_path(value or ".")
@@ -205,6 +205,8 @@ class ProjectSerializer(serializers.ModelSerializer):
         error_messages={"invalid": "Use letters, numbers and hyphens for the subdomain."},
     )
     default_domain_status = serializers.SerializerMethodField()
+    database = serializers.PrimaryKeyRelatedField(queryset=UserDatabase.objects.none(), required=False, allow_null=True)
+    database_required = serializers.BooleanField(source="template.deploy_config.requires_database", read_only=True, default=False)
 
     class Meta:
         model = Project
@@ -212,10 +214,19 @@ class ProjectSerializer(serializers.ModelSerializer):
             "id", "uuid", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
-            "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",
+            "domain", "docroot", "default_subdomain", "default_domain_status", "database", "database_required",
+            "status", "created_at", "updated_at",
         ]
         read_only_fields = ["slug", "owner", "domain", "docroot", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            owner_id = self.instance.owner_id if isinstance(self.instance, Project) else request.user.pk
+            fields["database"].queryset = UserDatabase.objects.filter(owner_id=owner_id)
+        return fields
 
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
@@ -246,6 +257,11 @@ class ProjectSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        template = attrs.get("template", getattr(self.instance, "template", None))
+        config = getattr(template, "deploy_config", None)
+        if config and config.requires_database and (not self.instance or {"database", "template"} & attrs.keys()):
+            if attrs.get("database", getattr(self.instance, "database", None)) is None:
+                raise serializers.ValidationError({"database": "Choose a MySQL database for this template."})
         label = attrs.get("default_subdomain")
         if label:
             root = platform_domain()
@@ -260,10 +276,8 @@ class ProjectSerializer(serializers.ModelSerializer):
         def get(key):
             return attrs.get(key, getattr(self.instance, key, None))
 
-        template = get("template")
         if template and get("technology") != template.technology:
             raise serializers.ValidationError({"technology": "Use the technology from the selected template."})
-        config = getattr(template, "deploy_config", None)
         if config is None:
             raise serializers.ValidationError(
                 {"template": "This template has no deploy configuration yet."}

@@ -13,7 +13,12 @@ const project = name.extend({
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
   default_domain_status: z.enum(["pending", "provisioning", "active", "failed"]).nullish(),
+  database: id.nullish(), database_required: z.boolean().optional(),
   created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
+});
+const workspaceDatabase = z.object({
+  id, label: z.string(), kind: z.enum(["managed", "external"]),
+  host: z.string(), port: z.number(), name: z.string(), username: z.string(),
 });
 const deployment = z.object({
   id, project: id, status: z.enum(["pending", "running", "success", "failed"]),
@@ -45,7 +50,8 @@ const list = schema => z.union([z.array(schema), z.object({ results: z.array(sch
 export function validateWorkspaceResponse(path, method, status, body) {
   if (status === 204) return;
   const [resource, item, action] = path.split("?")[0].split("/");
-  const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project, deployments: deployment };
+  const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project,
+    deployments: deployment, "workspace-databases": workspaceDatabase };
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;

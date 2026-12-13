@@ -6,7 +6,7 @@ README.md supplies app and demo setup; AUTH_SETUP.txt covers accounts and BACKEN
 The frontend provides project and deployment screens, a staff catalog, and owned-domain and DNS screens for the demo or a compatible API.
 Staff manage the template catalog and shared cPanel domains, subdomains, DNS and MySQL.
 Verified accounts receive a user-ID workspace directory on cPanel and optionally on the local test machine.
-Deployment requests are recorded as pending; no deployment worker is wired to the API. Dashboard drafts remain device-local.
+Approved deployment requests start directly and can use a project MySQL connection. Dashboard drafts remain device-local.
 English has no public prefix; Arabic, French and Spanish use /ar, /fr and /es.
 Pages and the root layout are under frontend/app/[locale]/.
 Local .env files, dependencies, SQLite and build output are generated, not included.
@@ -59,7 +59,7 @@ Last updated: 2026-12-13.
 
 - Fireploy.com is a **free hosting platform**. Prioritize its frontend product experience: static HTML/CSS/JavaScript sites, Node.js apps (including React, Next.js and Vue.js), Laravel/WordPress backends, and MySQL/PostgreSQL databases.
 - The public homepage is the hosting product landing page, not the Django starter/API demo. Keep marketing copy, metadata, navigation and auth branding consistent in every language; do not invent uptime, customer counts, resource quotas or unsupported features.
-- The authenticated dashboard lets users create server-backed projects from templates and keeps device-local drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. Staff manage the platform catalog and shared cPanel domains, subdomains, DNS records and MySQL databases. Deploy Now starts a process directly for an approved source. Isolated tenant execution and per-user domain management are unfinished.
+- The authenticated dashboard lets users create server-backed projects from templates and keeps device-local drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. My databases lists each owner's managed cPanel MySQL databases and saved external MySQL connections. Staff manage the platform catalog and shared cPanel domains, subdomains, DNS records and MySQL databases. Deploy Now starts a process directly for an approved source. Isolated tenant execution and per-user domain management are unfinished.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
 - `backend/`: Django project `main`, app `hosting`, SQLite by default or an existing MySQL database via backend environment settings. The local Python virtual environment is at `backend/venv/`.
@@ -93,6 +93,7 @@ Current pinned versions:
 | cPanel HTTP/HTML dependencies | requests 2.34.2, beautifulsoup4 4.15.0 |
 | Git checkout lock | filelock 4.5.3 |
 | Django MySQL driver | mysqlclient 2.3.2 |
+| Project password encryption | cryptography 51.0.1 |
 
 - Check `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json` for the installed dependency declarations.
 - Keep Django and Node on supported LTS lines and Next.js on a stable release. Before a requested upgrade, verify versions from official release sources and check compatibility. Do not upgrade unrelated dependencies during another task.
@@ -177,6 +178,7 @@ Do not overwrite an existing environment file. See `README.txt` for complete fir
 - Subdomain endpoints: `GET/POST /api/subdomains/` and `PATCH /api/subdomains/<fqdn>/docroot/`, with slashless aliases. Require staff sessions and CSRF for mutations because credentials target a shared cPanel account. Reuse `SubdomainService`; validate input before contacting cPanel. Default listings hide addon system subdomains; `include_addon_system=true` includes them.
 - Domain APIs require staff/session/CSRF checks and accept canonical trailing-slash routes as well as the original slashless paths. Validate domain/root inputs with serializers before calling the service.
 - `GET/POST /api/mysql/databases/` (plus slashless alias) list MySQL databases or create a database, user and privileges through `MySQLService`. Creation returns connection details once with `Cache-Control: no-store, private`. Keep rollback behavior for partially created resources. Passwords are never included in list responses.
+- `GET/POST /api/workspace-databases/` uses session authentication, CSRF on writes and owner-scoped access. Managed provisioning uses a generated name and a dedicated MySQL user. External connections accept existing MySQL credentials. The API never returns saved passwords. Keep Django's secret key and configured fallbacks available for decryption.
 - `/api/auth/profile` returns `id`, `email`, and `is_staff`. The frontend uses `is_staff` for navigation; backend permissions enforce access independently.
 - cPanel credentials are server-only `CPANEL_BASE_URL`, `CPANEL_USERNAME`, `CPANEL_PASSWORD`; absent credentials return 503. Hosting error mapping is 400 validation, 404 missing, 409 duplicate, 502 upstream failure, 504 timeout. Mocked cPanel tests do not verify live provisioning.
 
@@ -190,9 +192,10 @@ This section describes the accumulated implementation, independently of the roll
 | Shared hosting APIs | `backend/hosting/views.py`, `serializers.py`, `urls.py` | Staff/session/CSRF-protected domain and subdomain operations, input validation, credential checks and provider error mapping. Health/sample item endpoints retain their separate access rules. |
 | DNS administration | `backend/hosting/zone_views.py`, `zone_serializers.py`, `services/zone_editor.py` | Record CRUD, filters, upsert, SPF/DMARC, text export and atomic bulk editing with snapshot/serial checks and post-write verification. |
 | MySQL provisioning | `backend/hosting/mysql_views.py`, `services/mysql.py` | List databases or create a database/user with ALL PRIVILEGES. Apply provider prefixes/name limits, generate an omitted password, reject existing objects and roll back newly created objects on failure. |
+| Project databases | `backend/hosting/database_views.py`, `database_credentials.py`, `deploy.py`, `frontend/components/management/project-database-field.jsx` | Publish owner-scoped connections at `/dashboard/my-databases` and allow selecting a connection in the wizard or project Settings. A template can require MySQL. Snapshot the connection ID and inject credentials into template commands and the private application environment. Set the template document root to a public subdirectory when deploying with a database. |
 | Provider integration | `backend/hosting/services/client.py`, `domains.py`, `subdomains.py`, `exceptions.py` | Reuse the cPanel session/client and service layer; credentials remain in the server environment. Preserve settings and user-authored service code when refactoring. |
 | Verified account workspaces | `backend/hosting/signals.py`, `services/workspace.py`, `management/commands/provision_workspace.py` | After email verification or an already-verified signup commits, create the empty `/home/sc4agha6919/www/users/<user-id>/` through cPanel File Manager. An optional `LOCAL_WORKSPACE_ROOT` creates the user directory locally for testing. Attempt both destinations independently and support retry with `manage.py provision_workspace <user-id>`. |
-| Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
+| Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployments start directly from an approved source. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/[[...workspace]]/page.jsx`, `frontend/components/dashboard.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and device-local drafts on localized routes. Staff additionally manage the catalog and shared cPanel resources. Project routes use `/dashboard/projects/<uuid>` and tab paths. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
 | Project identifiers | `backend/hosting/models.py`, `backend/hosting/views.py`, `backend/hosting/migrations/0003_project_uuid.py`, `frontend/lib/workspace-routes.mjs` | Each project has a unique immutable UUID in API responses. Owner/staff detail routes and actions accept UUIDs and existing numeric IDs. Keep the numeric primary key for relationships and workspace slugs for filesystem paths. Apply migrations before releasing the UUID frontend. |
@@ -382,6 +385,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Project MySQL, template catalog, deployment, migration, dashboard, guides | Create owner-scoped managed MySQL databases, save external connections and apply the selected credentials during deployment. | Applied local migration 0005 and preserved five users and one project. All 72 Django tests, frontend lint, typecheck, unit tests, the managed-to-external browser scenario and the cPanel build passed. |
 | 2026-12-13 | Deployment approvals, staff dashboard, migration, tests, guides | Save exact Git or ZIP source approvals from the staff deployment screen, pin the revision at launch and retain the environment fallback. | Applied migration 0004 to local SQLite and verified existing project records. All 70 Django tests, frontend lint, typecheck, unit tests and the staff approval browser scenario passed. |
 | 2026-12-13 | Direct deployment launcher, incremental logs, tests, guides, snapshot | Start deployments directly from the API and display command output during execution. Supersede old pending jobs on the next approved start. | Verified there is no cPanel schedule from the interrupted action. All 69 Django tests, lint, typecheck, frontend unit tests, the direct-start browser test and the cPanel build passed. A real subprocess and isolated SQLite database verified immediate Running status, live output and successful publication. No migration was needed. |
 | 2026-12-13 | Deployment queue worker, template steps, cPanel setup, tests, snapshot | Added a scheduled worker for approved Git and ZIP sources using frozen template configurations. Added workspace checks, command output and final deployment status. | Django checks and all 68 tests passed. Worker tests verified snapshot ordering, ZIP publication, Git revision approval and preservation of an existing .env. No migration was needed. Verified the cPanel backend and Python paths read-only. |
@@ -391,7 +395,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Dashboard routes, project API and migration, tests, guides, snapshot | Added section URLs and UUID project and tab URLs. Backfilled existing projects while preserving numeric API routes and owner/staff access. | Applied the local SQLite migration and preserved existing IDs and slugs. Verified unique UUIDs for two pre-existing projects in an isolated migration. All 66 Django tests, frontend lint, typecheck, unit tests, six Playwright cases and the cPanel build passed. Standalone browser checks covered direct links, refresh, French locale and malformed UUIDs. |
 | 2026-12-13 | Git storage diagnostics, translations, guide, snapshot | Report why Git could not use project storage and retain existing checkout status after a failed relocation. | Django system checks and all 66 tests passed, including protection, permissions and cross-filesystem cases. Frontend lint and unit tests passed. |
 | 2026-12-13 | Git checkout placement, cPanel settings, project demo, guides, snapshot | Clone directly into the existing project folder, support safe relocation of old checkouts, and require full project-root HTTP protection on cPanel. | Django system checks and all 65 tests passed. Git fixture covered relocation, local edits, conflicting files, repository identity and fast-forward pull. Frontend lint, unit tests and the project browser check passed. |
-| 2026-12-13 | Default project domains, wizard demo, guides, snapshot | Map new default project domains directly to their project directory and document the public-root layout. | Django system checks and all 64 tests passed. Frontend lint and the project browser check passed. The browser confirmed the hosting and domain paths match. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -414,8 +417,9 @@ MySQL/PostgreSQL databases. Drafts are stored on the current device under a
 user-specific key. The separate Projects screen creates server-backed projects
 from platform templates. Staff manage the catalog as well as real domains,
 subdomains, DNS and MySQL through the shared cPanel account.
-Application deployment is not implemented. MySQL creation shows connection
-credentials once; the UI keeps them only in component memory, never storage.
+Approved projects can be deployed directly. Staff MySQL administration shows
+new credentials once in component memory. My databases is scoped to the
+signed-in owner and keeps saved passwords encrypted on the server.
 Authentication/profile data is still checked by Django before the workspace
 mounts. Browser draft records never grant backend permissions.
 
@@ -711,6 +715,7 @@ FILE: BACKEND_GAPS.md
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
 | Default project domains | When `PLATFORM_DOMAIN` is configured, Django reserves the selected subdomain and maps it to the template's existing public directory inside the project. DNS and TLS readiness are outside this check. | The creation wizard previews the address. The project Overview shows its document root and offers a retry for incomplete setup or template root changes. |
+| Project MySQL | Django supports owner-scoped managed cPanel MySQL and saved external connections. Deployments use the selected credentials. External connectivity is exercised during deployment. | My databases, the project wizard and project Settings offer the connection choices. The demo simulates provisioning. |
 
 ## Assumptions
 
@@ -794,7 +799,7 @@ Keep application internals private. Apply server-level protection to the raw che
 
 ### Laravel template
 
-In **Templates**, choose the PHP technology, set **Document root** to `public`, and add the following under **Required files**, one path per line:
+In **Templates**, choose the PHP technology and set **Document root** to `public`. Turn on **Requires a MySQL database** if the project uses MySQL. Add these paths under **Required files**, one per line.
 
 ```text
 artisan
@@ -816,7 +821,13 @@ if grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
 fi
 ```
 
-Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` to the HTTPS site URL in the private `.env`. Fireploy writes the selected connection's `DB_*` values before template commands run and preserves the existing `APP_KEY`. If you deploy manually, set the database credentials in the private `.env`. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+
+### Project MySQL databases
+
+Open **My databases** to create a MySQL database with a dedicated cPanel user or save an external MySQL connection. When a template requires MySQL, the project wizard lets you choose one of your saved connections or add one on the spot. For an existing project, select and save the connection in **Settings → Project database**, then click **Deploy now**. An external MySQL server must accept connections from the deployment and application host. Managed database creation uses the existing cPanel credentials.
+
+Database passwords are stored encrypted using Django's secret key. Preserve that key across releases and keep existing keys in Django's configured fallback list during rotation. Deployment sets the connection for template commands and writes it to the project's private `.env`. Configure a public subdirectory such as `public` and protect the checkout from HTTP access. This is separate from Django's own database configuration. Before releasing the feature, install `backend/requirements.txt` and apply Django migrations.
 
 ### Direct deployments
 
@@ -1456,6 +1467,13 @@ document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
 Keep private source and secrets out of public access. The project overview can
 retry setup or apply a changed template root. See README.md for Laravel
 template fields, Composer installation, and first-time environment setup.
+For a MySQL template, enable Requires a MySQL database. Users can select a
+connection in the project wizard, create managed MySQL, or connect an external
+MySQL server. My databases lists connections owned by the signed-in user.
+Existing projects can choose a connection under Settings > Project database.
+Deployment uses the selected connection in the private .env and template
+commands. Set the template document root to a public subdirectory. Install the
+backend requirements and apply Django migrations before releasing this feature.
 Deploy now starts a process immediately using the template configuration.
 In the Deployments tab, staff can review and approve the current Git commit
 or ZIP digest. Approval persists for that revision. DEPLOY_TRUSTED_SOURCES
@@ -1729,6 +1747,173 @@ def profile(request):
     return Response({"id": request.user.pk, "email": request.user.email, "is_staff": request.user.is_staff})
 ```
 
+FILE: backend/hosting/database_credentials.py
+```python
+import base64
+import hashlib
+import os
+import tempfile
+
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from django.conf import settings
+from dotenv.parser import parse_stream
+
+
+def _cipher():
+    keys = [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]
+    return MultiFernet([
+        Fernet(base64.urlsafe_b64encode(hashlib.sha256(f"fireploy:mysql:v1:{key}".encode()).digest()))
+        for key in keys
+    ])
+
+
+def encrypt_password(password):
+    return _cipher().encrypt(password.encode()).decode("ascii")
+
+
+def connection_environment(database):
+    try:
+        password = _cipher().decrypt(database.encrypted_password.encode("ascii")).decode()
+    except (InvalidToken, UnicodeError) as exc:
+        raise ValueError("The saved database password could not be decrypted.") from exc
+    return {
+        "DB_CONNECTION": "mysql",
+        "DB_HOST": database.host,
+        "DB_PORT": str(database.port),
+        "DB_DATABASE": database.name,
+        "DB_USERNAME": database.username,
+        "DB_PASSWORD": password,
+        "DB_SOCKET": "",
+        "DB_URL": "",
+        "DATABASE_URL": "",
+    }
+
+
+def dotenv_value(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+
+def write_database_environment(root, values):
+    target = root / ".env"
+    example = root / ".env.example"
+    if target.is_symlink() or (not target.exists() and example.is_symlink()):
+        raise ValueError("The application's environment file must be a regular file inside the project.")
+    source = target if target.exists() else example
+    content = ""
+    if source.is_file():
+        with source.open(encoding="utf-8") as stream:
+            content = "".join(binding.original.string for binding in parse_stream(stream) if binding.key not in values)
+    content = content.rstrip("\n")
+    if content:
+        content += "\n\n"
+    content += "\n".join(f"{key}={dotenv_value(value)}" for key, value in values.items()) + "\n"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, prefix=".env-fireploy-", delete=False) as stream:
+        scratch = stream.name
+        try:
+            stream.write(content)
+            stream.close()
+            os.replace(scratch, target)
+        finally:
+            if os.path.exists(scratch):
+                os.unlink(scratch)
+```
+
+FILE: backend/hosting/database_views.py
+```python
+import re
+import secrets
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from rest_framework import serializers, status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .database_credentials import encrypt_password
+from .exceptions import CPanelError
+from .models import UserDatabase
+from .services import MySQLService
+from .views import _client
+
+
+class UserDatabaseSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserDatabase
+        fields = ["id", "label", "kind", "host", "port", "name", "username"]
+        read_only_fields = fields
+
+
+class DatabaseInput(serializers.Serializer):
+    label = serializers.CharField(max_length=100)
+    kind = serializers.ChoiceField(choices=UserDatabase.Kind.choices)
+    host = serializers.CharField(max_length=253, required=False)
+    port = serializers.IntegerField(min_value=1, max_value=65535, default=3306)
+    name = serializers.CharField(max_length=64, required=False)
+    username = serializers.CharField(max_length=128, required=False)
+    password = serializers.CharField(max_length=255, trim_whitespace=False, write_only=True, required=False)
+
+    def validate(self, data):
+        if data["kind"] == UserDatabase.Kind.EXTERNAL:
+            for key in ("host", "name", "username", "password"):
+                value = data.get(key)
+                if not value or any(c in value for c in "\r\n\0"):
+                    raise serializers.ValidationError({key: "Enter a valid connection value."})
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]+", data["host"]):
+                raise serializers.ValidationError({"host": "Enter a hostname or IP address."})
+        elif any(key in data for key in ("host", "name", "username", "password")):
+            raise serializers.ValidationError("Fireploy generates the managed database connection.")
+        return data
+
+
+class UserDatabasesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = UserDatabase.objects.filter(owner=request.user)
+        return Response({"results": UserDatabaseSerializer(rows, many=True).data})
+
+    def post(self, request):
+        serializer = DatabaseInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        try:
+            with transaction.atomic():
+                get_user_model().objects.select_for_update().get(pk=request.user.pk)
+                if UserDatabase.objects.filter(owner=request.user, label=values["label"]).exists():
+                    raise serializers.ValidationError({"label": "A database with this label already exists."})
+                if values["kind"] == UserDatabase.Kind.MANAGED:
+                    if not settings.CPANEL_USERNAME or not settings.CPANEL_PASSWORD:
+                        return Response({"detail": "Managed databases are unavailable."}, status=503)
+                    with _client() as client:
+                        service = MySQLService(client)
+                        created = service.create_database_with_user("fp_" + secrets.token_hex(5))
+                        try:
+                            database = self.save(request.user, values, created.host, created.port,
+                                                 created.database, created.user, created.password)
+                        except Exception:
+                            service._rollback(created.database, created.user)
+                            raise
+                else:
+                    database = self.save(request.user, values, values["host"], values["port"],
+                                         values["name"], values["username"], values["password"])
+        except CPanelError:
+            return Response({"detail": "Could not create the managed MySQL database."}, status=502)
+        except IntegrityError as exc:
+            raise serializers.ValidationError({"label": "A database with this label already exists."}) from exc
+        response = Response(UserDatabaseSerializer(database).data, status=status.HTTP_201_CREATED)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @staticmethod
+    def save(owner, values, host, port, name, username, password):
+        return UserDatabase.objects.create(
+            owner=owner, label=values["label"], kind=values["kind"], host=host, port=port,
+            name=name, username=username, encrypted_password=encrypt_password(password),
+        )
+```
+
 FILE: backend/hosting/deploy.py
 ```python
 """Run operator-approved deployment jobs outside the web process."""
@@ -1746,7 +1931,7 @@ import zipfile
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
@@ -1754,7 +1939,8 @@ from django.db import close_old_connections
 from django.utils import timezone
 from filelock import FileLock, Timeout
 
-from .models import Deployment, Domain, Project
+from .database_credentials import connection_environment, dotenv_value, write_database_environment
+from .models import Deployment, Domain, Project, UserDatabase
 from .services.git_source import GitSyncError, _git, github_url, private_source_root
 from .services.project_domains import configure_default_domain, platform_domain
 from .services.workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
@@ -1784,7 +1970,7 @@ def _log(deployment, text):
     deployment.save(update_fields=["logs"])
 
 
-def _run(deployment, args, cwd, env, label):
+def _run(deployment, args, cwd, env, label, redactions=()):
     _log(deployment, f"Running {label}")
     with tempfile.NamedTemporaryFile() as output, open(output.name, "rb") as reader:
         with subprocess.Popen(
@@ -1796,13 +1982,13 @@ def _run(deployment, args, cwd, env, label):
                     code = process.wait(timeout=1)
                     break
                 except subprocess.TimeoutExpired:
-                    _read_output(deployment, reader)
+                    _read_output(deployment, reader, redactions)
             else:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-                _read_output(deployment, reader)
+                _read_output(deployment, reader, redactions, final=True)
                 raise DeployError(f"Timed out during {label}.")
-            _read_output(deployment, reader)
+            _read_output(deployment, reader, redactions, final=True)
             reader.seek(max(0, reader.seek(0, os.SEEK_END) - 20_000))
             result = reader.read().decode(errors="replace").strip()
     if code != 0:
@@ -1810,11 +1996,22 @@ def _run(deployment, args, cwd, env, label):
     return result
 
 
-def _read_output(deployment, reader):
+def _read_output(deployment, reader, redactions=(), final=False):
     position = reader.tell()
     end = reader.seek(0, os.SEEK_END)
-    reader.seek(max(position, end - 20_000))
-    text = reader.read(20_000).decode(errors="replace")
+    start = max(position, end - 20_000)
+    reader.seek(start)
+    data = reader.read(20_000)
+    if redactions:
+        # Work on complete lines so a password split between polls stays private.
+        boundary = len(data) if final else data.rfind(b"\n") + 1
+        reader.seek(start + boundary)
+        data = data[:boundary]
+        if start > position:
+            data = data.partition(b"\n")[2]
+        for secret in redactions:
+            data = data.replace(secret, b"[redacted]")
+    text = data.decode(errors="replace")
     if text:
         deployment.logs = (deployment.logs + text)[-MAX_LOG_CHARS:]
         deployment.save(update_fields=["logs"])
@@ -1899,6 +2096,19 @@ def _run_steps(deployment, root, scratch):
     env = {key: os.environ[key] for key in SAFE_ENV_KEYS if key in os.environ}
     env.update(cfg.get("env_defaults") or {})
     env.update(HOME=str(scratch), TMPDIR=str(scratch))
+    database_id = cfg.get("database_id", deployment.project.database_id)
+    database = UserDatabase.objects.filter(pk=database_id, owner=deployment.project.owner_id).first() if database_id else None
+    if database is None and (database_id or cfg.get("requires_database")):
+        raise DeployError("Select an owned database in Project Settings before deploying this template.")
+    if database and _inside(root, public_root) == root.resolve():
+        raise DeployError("Set the template document root to a public subdirectory before deploying with a database.")
+    values = connection_environment(database) if database else {}
+    env.update(values)
+    password = values.get("DB_PASSWORD")
+    redactions = ()
+    if password:
+        variants = {password, dotenv_value(password)[1:-1], quote(password, safe="")}
+        redactions = tuple(item.encode() for item in sorted(variants, key=len, reverse=True))
     runtime = cfg.get("runtime_version")
     if runtime:
         technology = deployment.project.technology.name.casefold()
@@ -1910,15 +2120,23 @@ def _run_steps(deployment, root, scratch):
             args = ["python3", "--version"]
         else:
             raise DeployError("The worker cannot verify the configured runtime for this technology.")
-        installed = _run(deployment, args, root, env, "runtime version check")
+        installed = _run(deployment, args, root, env, "runtime version check", redactions)
         if not re.search(rf"(?<![0-9.])v?{re.escape(runtime)}(?:\.|$)", installed):
             raise DeployError(f"The worker does not have the template's required runtime {runtime}.")
+
+    if values:
+        write_database_environment(root, values)
+        if (root / "artisan").is_file():
+            _inside(root, PurePosixPath("bootstrap/cache/config.php")).unlink(missing_ok=True)
 
     for group in COMMAND_GROUPS:
         commands = cfg.get(group, [])
         for index, command in enumerate(commands, 1):
             label = f"{group.removesuffix('_commands').replace('_', ' ')} step {index}/{len(commands)}"
-            _run(deployment, ["bash", "-e", "-o", "pipefail", "-c", command], root, env, label)
+            _run(deployment, ["bash", "-e", "-o", "pipefail", "-c", command], root, env, label, redactions)
+
+    if values:
+        write_database_environment(root, values)
 
     if not _inside(root, public_root).is_dir():
         raise DeployError(f"Document root does not exist: {public_root}")
@@ -2095,6 +2313,7 @@ def reconcile_deployments(project):
 
 def start_deployment(project):
     snapshot = project.template.deploy_config.snapshot()
+    snapshot["database_id"] = project.database_id
     try:
         approved = _approved_source(project)
         _workspace(project)
@@ -2526,6 +2745,57 @@ class Migration(migrations.Migration):
     ]
 ```
 
+FILE: backend/hosting/migrations/0005_deployconfig_requires_database_userdatabase_and_more.py
+```python
+# Generated by Django 5.2.20 on 2026-12-13 21:09
+
+import django.db.models.deletion
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('main', '0004_project_approved_deployment_source'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name='deployconfig',
+            name='requires_database',
+            field=models.BooleanField(default=False, help_text='Require a MySQL connection for the project.'),
+        ),
+        migrations.CreateModel(
+            name='UserDatabase',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('label', models.CharField(max_length=100)),
+                ('kind', models.CharField(choices=[('managed', 'Fireploy MySQL'), ('external', 'External MySQL')], max_length=8)),
+                ('host', models.CharField(max_length=253)),
+                ('port', models.PositiveIntegerField(default=3306)),
+                ('name', models.CharField(max_length=64)),
+                ('username', models.CharField(max_length=128)),
+                ('encrypted_password', models.TextField(editable=False)),
+                ('owner', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='hosting_databases', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'ordering': ['label', 'pk'],
+            },
+        ),
+        migrations.AddField(
+            model_name='project',
+            name='database',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.RESTRICT, related_name='projects', to='main.userdatabase'),
+        ),
+        migrations.AddConstraint(
+            model_name='userdatabase',
+            constraint=models.UniqueConstraint(fields=('owner', 'label'), name='unique_hosting_database_label'),
+        ),
+    ]
+```
+
 FILE: backend/hosting/migrations/__init__.py
 ```python
 ```
@@ -2603,6 +2873,28 @@ class Template(models.Model):
         return self.name
 
 
+class UserDatabase(models.Model):
+    class Kind(models.TextChoices):
+        MANAGED = "managed", "Fireploy MySQL"
+        EXTERNAL = "external", "External MySQL"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="hosting_databases")
+    label = models.CharField(max_length=100)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField(default=3306)
+    name = models.CharField(max_length=64)
+    username = models.CharField(max_length=128)
+    encrypted_password = models.TextField(editable=False)
+
+    class Meta:
+        ordering = ["label", "pk"]
+        constraints = [models.UniqueConstraint(fields=["owner", "label"], name="unique_hosting_database_label")]
+
+    def __str__(self):
+        return self.label
+
+
 class Project(models.Model):
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -2640,6 +2932,7 @@ class Project(models.Model):
     git_url = models.URLField(max_length=500, blank=True)
     git_branch = models.CharField(max_length=100, blank=True, default="main")
     approved_deployment_source = models.CharField(max_length=64, blank=True, editable=False)
+    database = models.ForeignKey(UserDatabase, null=True, blank=True, on_delete=models.RESTRICT, related_name="projects")
 
     @property
     def workspace_rel(self) -> str:
@@ -2732,6 +3025,7 @@ class DeployConfig(models.Model):
     template = models.OneToOneField(
         Template, on_delete=models.CASCADE, related_name="deploy_config"
     )
+    requires_database = models.BooleanField(default=False, help_text="Require a MySQL connection for the project.")
     runtime_version = models.CharField(max_length=20, blank=True)  # "8.3", "3.12", "20"
     document_root = models.CharField(
         max_length=255, blank=True,
@@ -2763,6 +3057,7 @@ class DeployConfig(models.Model):
     def snapshot(self):
         """Frozen copy stored on each Deployment."""
         return {
+            "requires_database": self.requires_database,
             "runtime_version": self.runtime_version,
             "document_root": self.document_root,
             "entry_point": self.entry_point,
@@ -2893,7 +3188,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .exceptions import CPanelValidationError
-from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
+from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory, UserDatabase
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
 from .services.project_domains import default_domain_docroot, platform_domain
 from .services.subdomains import LABEL_RE
@@ -3000,7 +3295,7 @@ class TemplateSourceConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DeployConfig
-        fields = ["document_root", "required_files"]
+        fields = ["document_root", "required_files", "requires_database"]
 
     def validate_document_root(self, value):
         self.validate_relative_path(value or ".")
@@ -3093,6 +3388,8 @@ class ProjectSerializer(serializers.ModelSerializer):
         error_messages={"invalid": "Use letters, numbers and hyphens for the subdomain."},
     )
     default_domain_status = serializers.SerializerMethodField()
+    database = serializers.PrimaryKeyRelatedField(queryset=UserDatabase.objects.none(), required=False, allow_null=True)
+    database_required = serializers.BooleanField(source="template.deploy_config.requires_database", read_only=True, default=False)
 
     class Meta:
         model = Project
@@ -3100,10 +3397,19 @@ class ProjectSerializer(serializers.ModelSerializer):
             "id", "uuid", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
-            "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",
+            "domain", "docroot", "default_subdomain", "default_domain_status", "database", "database_required",
+            "status", "created_at", "updated_at",
         ]
         read_only_fields = ["slug", "owner", "domain", "docroot", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            owner_id = self.instance.owner_id if isinstance(self.instance, Project) else request.user.pk
+            fields["database"].queryset = UserDatabase.objects.filter(owner_id=owner_id)
+        return fields
 
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
@@ -3134,6 +3440,11 @@ class ProjectSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        template = attrs.get("template", getattr(self.instance, "template", None))
+        config = getattr(template, "deploy_config", None)
+        if config and config.requires_database and (not self.instance or {"database", "template"} & attrs.keys()):
+            if attrs.get("database", getattr(self.instance, "database", None)) is None:
+                raise serializers.ValidationError({"database": "Choose a MySQL database for this template."})
         label = attrs.get("default_subdomain")
         if label:
             root = platform_domain()
@@ -3148,10 +3459,8 @@ class ProjectSerializer(serializers.ModelSerializer):
         def get(key):
             return attrs.get(key, getattr(self.instance, key, None))
 
-        template = get("template")
         if template and get("technology") != template.technology:
             raise serializers.ValidationError({"technology": "Use the technology from the selected template."})
-        config = getattr(template, "deploy_config", None)
         if config is None:
             raise serializers.ValidationError(
                 {"template": "This template has no deploy configuration yet."}
@@ -5601,7 +5910,8 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .models import DeployConfig, Deployment, Project, Technology, Template, TemplateCategory
+from .database_credentials import encrypt_password
+from .models import DeployConfig, Deployment, Project, Technology, Template, TemplateCategory, UserDatabase
 
 
 @skipUnless(shutil.which("bash"), "Deployment worker requires Bash")
@@ -5654,8 +5964,19 @@ class DeploymentWorkerTests(TestCase):
         archive = io.BytesIO()
         with ZipFile(archive, "w") as files:
             files.writestr("site/public/index.php", "<?php echo 'test';")
+            files.writestr("site/artisan", "<?php")
+            files.writestr("site/bootstrap/cache/config.php", "<?php return [];")
+            files.writestr("site/.env.example", "APP_KEY=existing\nDB_USERNAME=root\nDB_PASSWORD=\n")
         contents = archive.getvalue()
         self.project.source_archive.save("site.zip", SimpleUploadedFile("site.zip", contents))
+        self.project.database = UserDatabase.objects.create(
+            owner=self.user, kind=UserDatabase.Kind.EXTERNAL, label="Project DB", host="db.example.test",
+            name="filetools", username="project_user", encrypted_password=encrypt_password("fixture-db-password"),
+        )
+        self.project.save(update_fields=["database"])
+        self.config.requires_database = True
+        self.config.post_deploy_commands = ['[ "$DB_USERNAME" = project_user ] && printf "%s\n" "$DB_PASSWORD"']
+        self.config.save(update_fields=["requires_database", "post_deploy_commands"])
         cgi_bin = self.project.workspace_path / "cgi-bin"
         cgi_bin.mkdir()
         previous = Deployment.objects.create(project=self.project)
@@ -5673,7 +5994,14 @@ class DeploymentWorkerTests(TestCase):
         self.assertIn("build step 1/1", deployment.logs)
         self.assertIn("post deploy step 1/1", deployment.logs)
         self.assertEqual((self.project.workspace_path / "public/build.txt").read_text(), "template\n")
-        self.assertEqual((self.project.workspace_path / ".env").read_text(), "APP_KEY=fixture\n")
+        environment = self.project.workspace_path / ".env"
+        self.assertIn('DB_USERNAME="project_user"', environment.read_text())
+        self.assertIn('DB_PASSWORD="fixture-db-password"', environment.read_text())
+        self.assertIn("APP_KEY=existing", environment.read_text())
+        self.assertNotIn("DB_USERNAME=root", environment.read_text())
+        self.assertFalse((self.project.workspace_path / "bootstrap/cache/config.php").exists())
+        self.assertNotIn("fixture-db-password", deployment.logs)
+        self.assertIn("[redacted]", deployment.logs)
         self.assertTrue(cgi_bin.is_dir())
 
     @skipUnless(shutil.which("git"), "Requires Git")
@@ -6196,6 +6524,77 @@ class MySQLRollbackTests(TestCase):
         self.assertEqual(actions[-2:], ["delete_user", "delete_database"])
 ```
 
+FILE: backend/hosting/test_project_databases.py
+```python
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from .database_credentials import connection_environment
+from .models import DeployConfig, Project, Technology, Template, TemplateCategory, UserDatabase
+from .services.mysql import CreatedDatabase
+
+
+class ProjectDatabaseTests(TestCase):
+    def setUp(self):
+        users = get_user_model().objects
+        self.owner = users.create_user(username="database-owner")
+        self.outsider = users.create_user(username="other-customer")
+        self.client = APIClient()
+        self.client.force_login(self.owner)
+        self.technology = Technology.objects.create(name="PHP")
+        self.template = Template.objects.create(
+            name="Laravel", technology=self.technology, category=TemplateCategory.objects.create(name="Backend"),
+        )
+        DeployConfig.objects.create(template=self.template, requires_database=True)
+        self.route = "/api/workspace-databases/"
+
+    def test_external_connection_is_private_and_can_be_selected(self):
+        response = self.client.post(self.route, {
+            "kind": "external", "label": "Office server", "host": "192.168.1.20", "port": 3307,
+            "name": "filetools", "username": "app_user", "password": "test:db-pass",
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertNotIn(b"test:db-pass", response.content)
+        self.assertNotIn("password", response.json())
+        database = UserDatabase.objects.get(pk=response.json()["id"])
+        self.assertNotIn("test:db-pass", database.encrypted_password)
+        self.assertEqual(connection_environment(database)["DB_PASSWORD"], "test:db-pass")
+
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.get(self.route).json()["results"], [])
+        project = Project.objects.create(owner=self.outsider, name="Foreign project", technology=self.technology, template=self.template)
+        path = f"/api/projects/{project.uuid}/"
+        self.assertEqual(self.client.patch(path, {"database": database.pk}, format="json").status_code, 400)
+
+        self.client.force_login(self.owner)
+        payload = {
+            "name": "Laravel app", "technology": self.technology.pk, "template": self.template.pk,
+            "source_type": "git", "git_url": "https://github.com/example/project",
+        }
+        self.assertIn("database", self.client.post("/api/projects/", payload, format="json").json())
+        with patch("hosting.views.provision_workspace"), patch("hosting.views.sync_git_source", return_value={"revision": "", "error": ""}):
+            response = self.client.post("/api/projects/", {**payload, "database": database.pk}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["database"], database.pk)
+        self.assertNotIn(b"test:db-pass", response.content)
+
+    @override_settings(CPANEL_USERNAME="hosting-account", CPANEL_PASSWORD="test-secret")
+    def test_member_can_provision_without_access_to_shared_admin(self):
+        self.assertEqual(self.client.get("/api/mysql/databases/").status_code, 403)
+        with patch("hosting.database_views._client"), patch("hosting.database_views.MySQLService") as factory:
+            service = factory.return_value
+            service.create_database_with_user.return_value = CreatedDatabase("acct_database", "acct_user", "secret")
+            response = self.client.post(self.route, {"kind": "managed", "label": "New project"}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["name"], "acct_database")
+        self.assertNotIn("password", response.json())
+        self.assertTrue(service.create_database_with_user.call_args.args[0].startswith("fp_"))
+        self.assertEqual(UserDatabase.objects.get().owner, self.owner)
+```
+
 FILE: backend/hosting/test_subdomains.py
 ```python
 from unittest.mock import MagicMock, patch
@@ -6573,6 +6972,7 @@ FILE: backend/hosting/urls.py
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .database_views import UserDatabasesView
 from .mysql_views import MySQLDatabasesView
 from .views import (
     DeploymentViewSet,
@@ -6622,6 +7022,7 @@ urlpatterns = [
     path("health/", health, name="health"),
     # MySQL
     *slash_optional("mysql/databases", MySQLDatabasesView, "mysql-databases"),
+    *slash_optional("workspace-databases", UserDatabasesView, "workspace-databases"),
     *slash_optional("domains", DomainCreateView, "domain-create"),
     *slash_optional("domains/<str:domain>/docroot", DomainDocrootView, "domain-docroot"),
     *slash_optional("domains/<str:domain>", DomainDeleteView, "domain-delete"),
@@ -7932,6 +8333,7 @@ requests==2.34.2
 beautifulsoup4==4.15.0
 PyMySQL
 filelock==4.5.3
+cryptography==51.0.1
 ```
 
 FILE: dev.py
@@ -8898,6 +9300,7 @@ import { Separator } from '@/components/ui/separator'
 import DomainsPanel from './management/domains-panel'
 import ZonesPanel from './management/zones-panel'
 import MySQLPanel from './management/mysql-panel'
+import { UserDatabasesPanel } from './management/project-database-field'
 import CatalogPanel from './management/catalog-panel'
 import ProjectsPanel, { ProjectPagePanel } from './management/projects-panel'
 import OwnedDomainsPanel from './management/owned-domains-panel'
@@ -8907,7 +9310,8 @@ import { dashboardPath } from '@/lib/workspace-routes.mjs'
 
 const catalogSections = ['templates', 'categories', 'technologies']
 const workspaceGroup = ['manage.workspaceGroup', [
-  ['summary', Gauge], ['projects', Folder], ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
+  ['summary', Gauge], ['projects', Folder], ['myDatabases', Database],
+  ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
 ]]
 
 export default function HostingWorkspace({ user, route }) {
@@ -9020,6 +9424,8 @@ export default function HostingWorkspace({ user, route }) {
             : <ProjectsPanel onBusy={setBusy} create={route.create} />
         ) : section === 'ownedDomains' && ownedDomainsEnabled ? (
           <OwnedDomainsPanel onBusy={setBusy} />
+        ) : section === 'myDatabases' ? (
+          <UserDatabasesPanel onBusy={setBusy} />
         ) : user.is_staff && catalogSections.includes(section) ? (
           <CatalogPanel key={section} kind={section} onBusy={setBusy} />
         ) : section === 'zones' ? (
@@ -9141,6 +9547,10 @@ function TemplateFields({ row, categories, technologies, errors }) {
       <Field label={t("catalog.requiredFiles")} hint={t("catalog.requiredHint")} error={errors["deploy_config.required_files"]}>
         <Textarea name="required_files" dir="ltr" rows={3} defaultValue={row?.deploy_config?.required_files?.join("\n")} />
       </Field>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="requires_database" defaultChecked={row?.deploy_config?.requires_database} />
+        {t("database.required")}
+      </label>
     </>
   );
 }
@@ -9171,6 +9581,7 @@ function CatalogEditor({ kind, editor, operation, base, refresh, onClose }) {
       data.deploy_config = {
         document_root: form.get("document_root").trim(),
         required_files: form.get("required_files").split("\n").map(value => value.trim()).filter(Boolean),
+        requires_database: form.has("requires_database"),
       };
     }
 
@@ -10050,6 +10461,101 @@ export default function OwnedDomainsPanel({ onBusy }) {
 }
 ```
 
+FILE: frontend/components/management/project-database-field.jsx
+```jsx
+"use client";
+
+import { useState } from "react";
+import { Database } from "lucide-react";
+import { useI18n } from "@/components/locale-provider";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
+import { hostingRequest } from "@/lib/hosting-api";
+import { routes } from "@/lib/workspace-contract.mjs";
+import { Feedback, Field, Input, Panel, useCollection, useOperation } from "./shared";
+
+export default function ProjectDatabaseField({ value, onChange, required, error, operation, standalone = false }) {
+  const { t } = useI18n();
+  const databases = useCollection(routes.workspaceDatabases);
+  const [kind, setKind] = useState("");
+  const [draft, setDraft] = useState({});
+  const [created, setCreated] = useState([]);
+  const rows = [...databases.rows, ...created.filter(row => !databases.rows.some(item => item.id === row.id))];
+
+  function changeKind(next) {
+    setDraft({});
+    setKind(next);
+    operation.reset();
+  }
+
+  function saveDatabase() {
+    operation.run(async () => {
+      const { body } = await hostingRequest(routes.workspaceDatabases, { method: "POST", data: { ...draft, kind } });
+      setCreated(rows => [...rows, body]);
+      setDraft({});
+      setKind("");
+      onChange?.(String(body.id));
+      databases.refresh();
+    });
+  }
+
+  return <div className="space-y-3">
+    {standalone ? <ul className="divide-y rounded-lg border">
+      {rows.map(row => <li key={row.id} className="space-y-1 p-3">
+        <p className="font-medium"><bdi>{row.label}</bdi></p>
+        <p className="break-all text-sm text-muted-foreground" dir="ltr">{row.name} · {row.host}:{row.port}</p>
+      </li>)}
+      {!rows.length && !databases.error && <li className="p-3 text-sm text-muted-foreground">
+        {t(databases.loading ? "manage.loading" : "database.empty")}
+      </li>}
+    </ul> : <Field label={t("database.select")} error={error}>
+      <NativeSelect value={value} onChange={event => onChange(event.target.value)}>
+        <option value="">{t(required ? "database.choose" : "database.none")}</option>
+        {rows.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+      </NativeSelect>
+    </Field>}
+    {databases.error && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert" className="text-sm text-destructive">{databases.error}</p>
+      <Button type="button" size="sm" variant="outline" onClick={databases.refresh}>{t("common.retry")}</Button>
+    </div>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={operation.busy} onClick={() => changeKind("managed")}>
+        {t("database.create")}
+      </Button>
+      <Button type="button" size="sm" variant="outline" disabled={operation.busy} onClick={() => changeKind("external")}>
+        {t("database.connect")}
+      </Button>
+    </div>
+    {kind && <div className="space-y-3 rounded-lg border p-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Input label={t("database.label")} value={draft.label || ""} maxLength={100} error={operation.fields.label}
+          onChange={event => setDraft(current => ({ ...current, label: event.target.value }))} />
+        {kind === "external" && [
+          ["host", "text", 253], ["port", "text", 5], ["name", "text", 64],
+          ["username", "text", 128], ["password", "password", 255],
+        ].map(([field, type, maxLength]) => <Input key={field} label={t(`database.${field}`)}
+          type={type} dir="ltr" value={draft[field] ?? (field === "port" ? "3306" : "")}
+          error={operation.fields[field]} maxLength={maxLength}
+          onChange={event => setDraft(current => ({ ...current, [field]: event.target.value }))} />)}
+      </div>
+      <div className="flex gap-2">
+        <Button type="button" size="sm" disabled={operation.busy || !draft.label?.trim()} onClick={saveDatabase}>{t("manage.save")}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={operation.busy} onClick={() => changeKind("")}>{t("manage.cancel")}</Button>
+      </div>
+    </div>}
+  </div>;
+}
+
+export function UserDatabasesPanel({ onBusy }) {
+  const { t } = useI18n();
+  const operation = useOperation(onBusy);
+  return <Panel title={t("manage.myDatabases")} icon={Database} busy={operation.busy}>
+    <ProjectDatabaseField standalone operation={operation} />
+    <Feedback operation={operation} />
+  </Panel>;
+}
+```
+
 FILE: frontend/components/management/project-wizard.jsx
 ```jsx
 "use client";
@@ -10063,6 +10569,7 @@ import { hostingRequest } from "@/lib/hosting-api";
 import { BRANCH_PATTERN, MAX_ZIP_BYTES, SUBDOMAIN_PATTERN, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
 import { EditorDialog, Feedback, Field, Input, ListState, useCollection } from "./shared";
 import { CatalogIcon } from "./workspace-controls";
+import ProjectDatabaseField from "./project-database-field";
 
 export default function ProjectWizard({ operation, onClose, onCreated }) {
   const { t } = useI18n();
@@ -10075,6 +10582,7 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [name, setName] = useState("");
+  const [database, setDatabase] = useState("");
   const [platformDomain, setPlatformDomain] = useState("");
   const [domainLabel, setDomainLabel] = useState(null);
   const [errors, setErrors] = useState({});
@@ -10126,6 +10634,11 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
       return;
     }
     const fields = { name: name.trim(), technology: template.technology, template: template.id, source_type: source };
+    if (template.deploy_config?.requires_database && !database) {
+      setErrors({ database: t("database.choose") });
+      return;
+    }
+    if (template.deploy_config?.requires_database) fields.database = database;
     if (platformDomain && selectedLabel) {
       if (!SUBDOMAIN_PATTERN.test(selectedLabel) || selectedLabel.length + platformDomain.length > 252) {
         setErrors({ default_subdomain: t("workspace.defaultDomainInvalid") });
@@ -10211,6 +10724,8 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
         {step === 2 && <>
           <Input label={t("project.name")} error={fields.name} value={name}
             onChange={event => setName(event.target.value)} required maxLength={150} dir="auto" />
+          {template.deploy_config?.requires_database && <ProjectDatabaseField value={database} onChange={setDatabase}
+            required error={fields.database} operation={operation} />}
           {platformDomain && <div className="space-y-2">
             <Input label={t("workspace.defaultDomain")} error={fields.default_subdomain}
               value={selectedLabel} maxLength={63} dir="ltr" autoCapitalize="none" spellCheck={false}
@@ -10263,6 +10778,7 @@ import { dashboardPath, dashboardProjectPath } from "@/lib/workspace-routes.mjs"
 import { DomainAttachments } from "./owned-domains-panel";
 import DeploymentsPanel from "./deployments-panel";
 import ProjectWizard from "./project-wizard";
+import ProjectDatabaseField from "./project-database-field";
 import { CopyButton, StatusBadge, WorkspaceTabs } from "./workspace-controls";
 import { Confirm, Feedback, Input, ListState, Panel, ResourceSearch, useCollection, useOperation } from "./shared";
 
@@ -10272,6 +10788,7 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
   const domains = useCollection(ownedDomainsEnabled && tab === "overview" ? routes.domains : null);
   const owner = project.owner ?? (user.is_staff ? null : user.id);
   const git = project.git_sync;
+  const [database, setDatabase] = useState(project.database ? String(project.database) : "");
 
   function syncSource() {
     operation.run(async notice => {
@@ -10300,6 +10817,17 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
     const name = new FormData(event.currentTarget).get("name").trim();
     operation.run(async notice => {
       const { body } = await hostingRequest(itemRoute(routes.projects, project.uuid), { method: "PATCH", data: { name } });
+      update(body);
+      notice(t("manage.saved"));
+    });
+  }
+
+  function saveDatabase(event) {
+    event.preventDefault();
+    operation.run(async notice => {
+      const { body } = await hostingRequest(itemRoute(routes.projects, project.uuid), {
+        method: "PATCH", data: { database: database || null },
+      });
       update(body);
       notice(t("manage.saved"));
     });
@@ -10365,6 +10893,11 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
         <Input label={t("project.name")} name="name" required defaultValue={project.name} maxLength={150} error={operation.fields.name} />
         <Button type="submit" size="sm">{t("manage.save")}</Button>
       </fieldset></form>
+      {String(owner) === String(user.id) && <form onSubmit={saveDatabase}><fieldset disabled={operation.busy} className="space-y-3 border-t pt-3">
+        <ProjectDatabaseField value={database} onChange={setDatabase} required={project.database_required}
+          error={operation.fields.database} operation={operation} />
+        <Button type="submit" size="sm" disabled={project.database_required && !database}>{t("database.saveProject")}</Button>
+      </fieldset></form>}
       <Feedback operation={operation} />
       <div className="space-y-2 border-t pt-3">
         <p className="text-sm text-muted-foreground">{t("contract.fileWarning")}</p>
@@ -12660,6 +13193,7 @@ export const routes = {
   templates: "templates/",
   projects: "projects/",
   projectDomainOptions: "projects/domain-options/",
+  workspaceDatabases: "workspace-databases/",
   deployments: "deployments/",
   domains: "domains/",
   cpanelDomains: "cpanel/domains",
@@ -12781,6 +13315,7 @@ FILE: frontend/lib/workspace-routes.mjs
 const sections = {
   projects: "projects",
   "my-domains": "ownedDomains",
+  "my-databases": "myDatabases",
   drafts: "drafts",
   templates: "templates",
   categories: "categories",
@@ -12834,7 +13369,12 @@ const project = name.extend({
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
   default_domain_status: z.enum(["pending", "provisioning", "active", "failed"]).nullish(),
+  database: id.nullish(), database_required: z.boolean().optional(),
   created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
+});
+const workspaceDatabase = z.object({
+  id, label: z.string(), kind: z.enum(["managed", "external"]),
+  host: z.string(), port: z.number(), name: z.string(), username: z.string(),
 });
 const deployment = z.object({
   id, project: id, status: z.enum(["pending", "running", "success", "failed"]),
@@ -12866,7 +13406,8 @@ const list = schema => z.union([z.array(schema), z.object({ results: z.array(sch
 export function validateWorkspaceResponse(path, method, status, body) {
   if (status === 204) return;
   const [resource, item, action] = path.split("?")[0].split("/");
-  const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project, deployments: deployment };
+  const schemas = { "template-categories": catalog, technologies: catalog, templates: template, projects: project,
+    deployments: deployment, "workspace-databases": workspaceDatabase };
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;
@@ -12895,6 +13436,21 @@ export function validateWorkspaceResponse(path, method, status, body) {
 FILE: frontend/messages/ar.json
 ```json
 {
+  "database.required": "يتطلب قاعدة بيانات MySQL",
+  "database.select": "قاعدة بيانات المشروع",
+  "database.choose": "اختر قاعدة بيانات MySQL",
+  "database.none": "بدون قاعدة بيانات",
+  "database.create": "إنشاء قاعدة بيانات MySQL",
+  "database.connect": "ربط قاعدة MySQL خارجية",
+  "database.label": "اسم الاتصال",
+  "database.host": "مضيف قاعدة البيانات",
+  "database.port": "منفذ قاعدة البيانات",
+  "database.name": "اسم قاعدة البيانات",
+  "database.username": "مستخدم قاعدة البيانات",
+  "database.password": "كلمة مرور قاعدة البيانات",
+  "database.saveProject": "حفظ قاعدة بيانات المشروع",
+  "database.empty": "لم تضف أي قواعد بيانات بعد.",
+  "manage.myDatabases": "قواعد بياناتي",
   "meta.title": "Fireploy — استضافة مجانية لفكرتك القادمة",
   "meta.description": "استضافة مجانية لمواقع HTML وCSS وJavaScript وتطبيقات Node.js وLaravel وWordPress وقواعد بيانات MySQL وPostgreSQL مع Fireploy.com.",
   "nav.label": "التنقل الرئيسي",
@@ -13321,6 +13877,21 @@ FILE: frontend/messages/ar.json
 FILE: frontend/messages/en.json
 ```json
 {
+  "database.required": "Requires a MySQL database",
+  "database.select": "Project database",
+  "database.choose": "Choose a MySQL database",
+  "database.none": "No database",
+  "database.create": "Create MySQL database",
+  "database.connect": "Connect external MySQL",
+  "database.label": "Connection label",
+  "database.host": "Database host",
+  "database.port": "Database port",
+  "database.name": "Database name",
+  "database.username": "Database username",
+  "database.password": "Database password",
+  "database.saveProject": "Save project database",
+  "database.empty": "You haven’t added any databases yet.",
+  "manage.myDatabases": "My databases",
   "meta.title": "Fireploy — Free hosting for your next idea",
   "meta.description": "Free hosting for HTML, CSS and JavaScript sites, Node.js apps, Laravel, WordPress, MySQL and PostgreSQL. Build your next project with Fireploy.com.",
   "nav.label": "Main navigation",
@@ -13747,6 +14318,21 @@ FILE: frontend/messages/en.json
 FILE: frontend/messages/es.json
 ```json
 {
+  "database.required": "Requiere una base de datos MySQL",
+  "database.select": "Base de datos del proyecto",
+  "database.choose": "Elige una base de datos MySQL",
+  "database.none": "Sin base de datos",
+  "database.create": "Crear base de datos MySQL",
+  "database.connect": "Conectar MySQL externo",
+  "database.label": "Nombre de la conexión",
+  "database.host": "Servidor de la base de datos",
+  "database.port": "Puerto de la base de datos",
+  "database.name": "Nombre de la base de datos",
+  "database.username": "Usuario de la base de datos",
+  "database.password": "Contraseña de la base de datos",
+  "database.saveProject": "Guardar la base del proyecto",
+  "database.empty": "Todavía no has añadido bases de datos.",
+  "manage.myDatabases": "Mis bases de datos",
   "meta.title": "Fireploy — Hosting gratis para tu próxima idea",
   "meta.description": "Hosting gratuito para sitios HTML, CSS y JavaScript, apps Node.js, Laravel, WordPress, MySQL y PostgreSQL con Fireploy.com.",
   "nav.label": "Navegación principal",
@@ -14173,6 +14759,21 @@ FILE: frontend/messages/es.json
 FILE: frontend/messages/fr.json
 ```json
 {
+  "database.required": "Requiert une base de données MySQL",
+  "database.select": "Base de données du projet",
+  "database.choose": "Choisissez une base de données MySQL",
+  "database.none": "Aucune base de données",
+  "database.create": "Créer une base MySQL",
+  "database.connect": "Connecter une base MySQL externe",
+  "database.label": "Nom de la connexion",
+  "database.host": "Hôte de la base de données",
+  "database.port": "Port de la base de données",
+  "database.name": "Nom de la base de données",
+  "database.username": "Utilisateur de la base de données",
+  "database.password": "Mot de passe de la base de données",
+  "database.saveProject": "Enregistrer la base du projet",
+  "database.empty": "Vous n’avez encore ajouté aucune base de données.",
+  "manage.myDatabases": "Mes bases de données",
   "meta.title": "Fireploy — Un hébergement gratuit pour vos idées",
   "meta.description": "Hébergement gratuit pour sites HTML, CSS et JavaScript, applications Node.js, Laravel, WordPress, MySQL et PostgreSQL avec Fireploy.com.",
   "nav.label": "Navigation principale",
@@ -14654,17 +15255,21 @@ export function createDemoHandlers({ staff = false } = {}) {
   const user = { id: 1, email: staff ? "staff@example.test" : "member@example.test", is_staff: staff };
   const now = () => new Date().toISOString();
   const categories = [{ id: 1, name: "Frontend", icon: "Globe2", description: "Web interfaces" }];
-  const technologies = [{ id: 1, name: "Node.js", description: "JavaScript runtime" }];
+  const technologies = [{ id: 1, name: "Node.js", description: "JavaScript runtime" },
+    { id: 2, name: "PHP", description: "PHP runtime" }];
   const templates = [{ id: 1, name: "Static site", category: 1, technology: 1, icon: "FileCode",
-    description: "A simple HTML project", deploy_config: { document_root: "", required_files: ["index.html"] } }];
+    description: "A simple HTML project", deploy_config: { document_root: "", required_files: ["index.html"] } },
+  { id: 2, name: "Laravel", category: 1, technology: 2, icon: "FileCode",
+    description: "A PHP application", deploy_config: { document_root: "public", required_files: ["artisan"], requires_database: true } }];
   const projects = [];
+  const workspaceDatabases = [];
   const deployments = [];
   const domains = [];
   const cpanel = [];
   const records = new Map();
   const settings = new Map();
   const attempts = new Map();
-  let sequence = 1;
+  let sequence = 2;
   let signedIn = true;
 
   const json = (value, status = 200) => HttpResponse.json(value, { status });
@@ -14765,6 +15370,16 @@ export function createDemoHandlers({ staff = false } = {}) {
     ...catalog("template-categories", categories, row => row, id => templates.some(row => row.category === id)),
     ...catalog("technologies", technologies, row => row, id => templates.some(row => row.technology === id) || projects.some(row => row.technology === id)),
     ...catalog("templates", templates, templateRow, id => projects.some(row => row.template === id)),
+    http.get("/api/workspace-databases/", () => json({ results: workspaceDatabases })),
+    http.post("/api/workspace-databases/", async ({ request }) => {
+      const { label, kind, host, port, name, username } = await request.json();
+      if (!label || workspaceDatabases.some(row => row.label === label)) return json({ label: ["Choose another label."] }, 400);
+      const id = nextId();
+      const row = { id, label, kind, host: host || "localhost", port: Number(port || 3306),
+        name: name || `demo_db_${id}`, username: username || `demo_db_${id}` };
+      workspaceDatabases.push(row);
+      return json(row, 201);
+    }),
     http.get("/api/projects/domain-options/", () => json({ platform_domain: "sites.example.test" })),
     http.get("/api/projects/", () => json({ results: projects.map(projectRow) })),
     http.post("/api/projects/", async ({ request }) => {
@@ -14772,6 +15387,8 @@ export function createDemoHandlers({ staff = false } = {}) {
       const data = multipart ? Object.fromEntries(await request.formData()) : await request.json();
       const template = find(templates, data.template);
       if (!template) return json({ template: ["Select a template."] }, 400);
+      const database = find(workspaceDatabases, data.database);
+      if (!database && template.deploy_config?.requires_database) return json({ database: ["Choose a database."] }, 400);
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
       if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
@@ -14782,7 +15399,8 @@ export function createDemoHandlers({ staff = false } = {}) {
       const id = nextId();
       const publicRoot = template.deploy_config?.document_root?.split("/").filter(part => part && part !== ".").join("/");
       const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
-        template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
+        template: template.id, database: database?.id ?? null, database_required: !!template.deploy_config?.requires_database,
+        source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
         docroot: domain ? [`www/users/${user.id}/project-${id}`, publicRoot].filter(Boolean).join("/") : "",
         default_domain_status: domain ? "active" : null,
@@ -14824,8 +15442,16 @@ export function createDemoHandlers({ staff = false } = {}) {
       }
       if (request.method === "PATCH") {
         const data = await request.json();
-        if (!data.name?.trim() || byName(projects, data, row.id)) return json({ name: ["Enter a unique name."] }, 400);
-        Object.assign(row, { name: data.name, updated_at: now() });
+        if ("name" in data) {
+          if (!data.name?.trim() || byName(projects, data, row.id)) return json({ name: ["Enter a unique name."] }, 400);
+          row.name = data.name;
+        }
+        if ("database" in data) {
+          const database = find(workspaceDatabases, data.database);
+          if (!database && (row.database_required || data.database !== null)) return json({ database: ["Choose a database."] }, 400);
+          row.database = database?.id ?? null;
+        }
+        row.updated_at = now();
       }
       return json(projectRow(row));
     }),
@@ -24849,6 +25475,37 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(page).toHaveURL(projectUrl);
   await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
   await expect(checkout).toBeVisible();
+});
+
+test("a member can attach a managed database and switch to an external connection", async ({ page }) => {
+  await page.getByRole("link", { name: "My databases", exact: true }).click();
+  await page.getByRole("button", { name: "Create MySQL database", exact: true }).click();
+  await page.getByLabel("Connection label").fill("My Laravel database");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText("My Laravel database", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "New project" }).click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByRole("radio", { name: /Laravel/ }).check();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Source", { exact: true }).selectOption("git");
+  await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Project name").fill("Database project");
+  await wizard.getByLabel("Project database").selectOption({ label: "My Laravel database" });
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Database project" })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Connect external MySQL" }).click();
+  await page.getByLabel("Connection label").fill("Remote database");
+  await page.getByLabel("Database host").fill("db.example.test");
+  await page.getByLabel("Database name").fill("remote_app");
+  await page.getByLabel("Database username").fill("remote_user");
+  await page.getByLabel("Database password").fill("test-password");
+  await page.getByRole("button", { name: "Save changes", exact: true }).last().click();
+  await expect(page.getByLabel("Project database").locator("option:checked")).toHaveText("Remote database");
+  await page.getByRole("button", { name: "Save project database" }).click();
+  await expect(page.getByText("Changes saved. Refreshing the resource list.", { exact: true })).toBeVisible();
 });
 
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {

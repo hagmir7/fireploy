@@ -560,6 +560,13 @@ document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
 Keep private source and secrets out of public access. The project overview can
 retry setup or apply a changed template root. See README.md for Laravel
 template fields, Composer installation, and first-time environment setup.
+For a MySQL template, enable Requires a MySQL database. Users can select a
+connection in the project wizard, create managed MySQL, or connect an external
+MySQL server. My databases lists connections owned by the signed-in user.
+Existing projects can choose a connection under Settings > Project database.
+Deployment uses the selected connection in the private .env and template
+commands. Set the template document root to a public subdirectory. Install the
+backend requirements and apply Django migrations before releasing this feature.
 Deploy now starts a process immediately using the template configuration.
 In the Deployments tab, staff can review and approve the current Git commit
 or ZIP digest. Approval persists for that revision. DEPLOY_TRUSTED_SOURCES

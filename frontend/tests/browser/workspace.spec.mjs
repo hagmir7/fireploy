@@ -83,6 +83,37 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(checkout).toBeVisible();
 });
 
+test("a member can attach a managed database and switch to an external connection", async ({ page }) => {
+  await page.getByRole("link", { name: "My databases", exact: true }).click();
+  await page.getByRole("button", { name: "Create MySQL database", exact: true }).click();
+  await page.getByLabel("Connection label").fill("My Laravel database");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText("My Laravel database", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "New project" }).click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByRole("radio", { name: /Laravel/ }).check();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Source", { exact: true }).selectOption("git");
+  await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Project name").fill("Database project");
+  await wizard.getByLabel("Project database").selectOption({ label: "My Laravel database" });
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Database project" })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Connect external MySQL" }).click();
+  await page.getByLabel("Connection label").fill("Remote database");
+  await page.getByLabel("Database host").fill("db.example.test");
+  await page.getByLabel("Database name").fill("remote_app");
+  await page.getByLabel("Database username").fill("remote_user");
+  await page.getByLabel("Database password").fill("test-password");
+  await page.getByRole("button", { name: "Save changes", exact: true }).last().click();
+  await expect(page.getByLabel("Project database").locator("option:checked")).toHaveText("Remote database");
+  await page.getByRole("button", { name: "Save project database" }).click();
+  await expect(page.getByText("Changes saved. Refreshing the resource list.", { exact: true })).toBeVisible();
+});
+
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {
   await activeDomain(page, "test.example");
   await page.getByRole("button", { name: "Settings", exact: true }).click();

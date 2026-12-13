@@ -69,6 +69,28 @@ class Template(models.Model):
         return self.name
 
 
+class UserDatabase(models.Model):
+    class Kind(models.TextChoices):
+        MANAGED = "managed", "Fireploy MySQL"
+        EXTERNAL = "external", "External MySQL"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="hosting_databases")
+    label = models.CharField(max_length=100)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField(default=3306)
+    name = models.CharField(max_length=64)
+    username = models.CharField(max_length=128)
+    encrypted_password = models.TextField(editable=False)
+
+    class Meta:
+        ordering = ["label", "pk"]
+        constraints = [models.UniqueConstraint(fields=["owner", "label"], name="unique_hosting_database_label")]
+
+    def __str__(self):
+        return self.label
+
+
 class Project(models.Model):
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -106,6 +128,7 @@ class Project(models.Model):
     git_url = models.URLField(max_length=500, blank=True)
     git_branch = models.CharField(max_length=100, blank=True, default="main")
     approved_deployment_source = models.CharField(max_length=64, blank=True, editable=False)
+    database = models.ForeignKey(UserDatabase, null=True, blank=True, on_delete=models.RESTRICT, related_name="projects")
 
     @property
     def workspace_rel(self) -> str:
@@ -198,6 +221,7 @@ class DeployConfig(models.Model):
     template = models.OneToOneField(
         Template, on_delete=models.CASCADE, related_name="deploy_config"
     )
+    requires_database = models.BooleanField(default=False, help_text="Require a MySQL connection for the project.")
     runtime_version = models.CharField(max_length=20, blank=True)  # "8.3", "3.12", "20"
     document_root = models.CharField(
         max_length=255, blank=True,
@@ -229,6 +253,7 @@ class DeployConfig(models.Model):
     def snapshot(self):
         """Frozen copy stored on each Deployment."""
         return {
+            "requires_database": self.requires_database,
             "runtime_version": self.runtime_version,
             "document_root": self.document_root,
             "entry_point": self.entry_point,
