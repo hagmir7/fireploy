@@ -1,4 +1,6 @@
 from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
 
 from django.contrib.auth import get_user_model
@@ -6,6 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .exceptions import CPanelError, ResourceAlreadyExists
+from .models import Technology, TemplateCategory
 from .services import AddDomainResult, CreatedDatabase, DatabaseInfo, MySQLService
 
 
@@ -98,6 +101,49 @@ class HostingManagementTests(TestCase):
     def test_missing_configuration(self):
         for path in ("/api/domains/", "/api/mysql/databases/"):
             self.assertEqual(self.client.get(path).status_code, 503)
+
+    @override_settings(CPANEL_USERNAME="", CPANEL_PASSWORD="")
+    def test_catalog_filters_and_project_workspace_contract(self):
+        technology = Technology.objects.create(name="Python")
+        category = TemplateCategory.objects.create(name="Web")
+        other_category = TemplateCategory.objects.create(name="Other")
+        path = "/api/templates/"
+        response = self.client.post(path, {
+            "name": "Starter",
+            "technology": technology.pk,
+            "category": category.pk,
+            "deploy_config": {"document_root": "public", "required_files": ["index.html"]},
+        }, format="json")
+        self.assertEqual(response.status_code, 201)
+        template_id = response.json()["id"]
+
+        response = self.client.get(path, {"category": category.pk, "technology": technology.pk})
+        self.assertEqual([row["id"] for row in response.json()], [template_id])
+        self.assertEqual(self.client.get(path, {"category": other_category.pk}).json(), [])
+        response = self.client.get(path, {"category": "invalid"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("category", response.json())
+
+        self.client.force_login(self.member)
+        with TemporaryDirectory() as root, self.settings(LOCAL_WORKSPACE_ROOT=root):
+            response = self.client.post("/api/projects/", {
+                "name": "Sample",
+                "technology": technology.pk,
+                "template": template_id,
+                "source_type": "git",
+                "git_url": "https://example.test/project",
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.content)
+            project = response.json()
+            self.assertEqual(project["owner"], self.member.pk)
+            self.assertTrue((Path(root) / str(self.member.pk) / project["slug"]).is_dir())
+            path = f"/api/projects/{project['id']}/"
+            renamed = self.client.patch(path, {"name": "New name"}, format="json")
+            self.assertEqual(renamed.status_code, 200, renamed.content)
+            self.assertEqual(renamed.json()["slug"], project["slug"])
+
+        self.client.force_login(get_user_model().objects.create_user(username="outsider"))
+        self.assertEqual(self.client.get(path).status_code, 404)
 
 
 class MySQLRollbackTests(TestCase):

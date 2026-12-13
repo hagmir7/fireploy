@@ -133,7 +133,7 @@ function AuthForm({ mode }) {
             {t(mode === "verify-email" ? "auth.openVerification" : "auth.openReset")}
           </div>
         ) : !done && (
-          <form onSubmit={submit} className="mt-4 space-y-3">
+          <form method="post" onSubmit={submit} className="mt-4 space-y-3">
             {needsEmail && <label className="block text-sm font-medium">{t("auth.email")}<input className={fieldClass} dir="ltr" type="email" name="email" autoComplete="email" placeholder="you@example.com" maxLength={254} required disabled={busy} /></label>}
             {needsPassword && (
               <label className="block text-sm font-medium">{t(mode === "reset-password" ? "auth.newPassword" : "auth.password")}

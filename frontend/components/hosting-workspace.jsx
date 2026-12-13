@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import BrandLink from "@/components/brand-link";
-import { Database, Globe2, Layers3, Network, FolderPen, ShieldCheck, ChevronRight } from "lucide-react";
+import {
+  Boxes, ChevronRight, Database, Folder, FolderPen, FolderTree, Gauge, Globe2,
+  Layers3, LayoutTemplate, Network, ShieldCheck,
+} from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import ProjectWorkspace from '@/components/project-workspace'
 import { Button } from '@/components/ui/button'
@@ -12,13 +15,29 @@ import { Separator } from '@/components/ui/separator'
 import DomainsPanel from './management/domains-panel'
 import ZonesPanel from './management/zones-panel'
 import MySQLPanel from './management/mysql-panel'
+import CatalogPanel from './management/catalog-panel'
+import ProjectsPanel from './management/projects-panel'
+import OwnedDomainsPanel from './management/owned-domains-panel'
+import WorkspaceSummary from './management/workspace-summary'
+import { ownedDomainsEnabled } from '@/lib/hosting-api'
+
+const catalogSections = ['templates', 'categories', 'technologies']
+const workspaceGroup = ['manage.workspaceGroup', [
+  ['summary', Gauge], ['projects', Folder], ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
+]]
 
 export default function HostingWorkspace({ user }) {
   const { t } = useI18n()
-  const [section, setSection] = useState(user.is_staff ? 'domains' : 'drafts')
+  const [section, setSection] = useState('summary')
   const [busy, setBusy] = useState(false)
+  const [startWizard, setStartWizard] = useState(false)
+  function go(next, create = false) {
+    setSection(next)
+    setStartWizard(create)
+  }
   const groups = user.is_staff
     ? [
+        ['catalog.group', [['templates', LayoutTemplate], ['categories', FolderTree], ['technologies', Boxes]]],
         [
           'manage.domainsGroup',
           [
@@ -28,9 +47,9 @@ export default function HostingWorkspace({ user }) {
           ],
         ],
         ['manage.databasesGroup', [['mysql', Database]]],
-        ['manage.workspaceGroup', [['drafts', FolderPen]]],
+        workspaceGroup,
       ]
-    : [['manage.workspaceGroup', [['drafts', FolderPen]]]]
+    : [workspaceGroup]
 
   return (
     <div className='mt-3 grid min-w-0 items-start gap-3 lg:block'>
@@ -55,7 +74,7 @@ export default function HostingWorkspace({ user }) {
                       variant={section === id ? 'secondary' : 'ghost'}
                       disabled={busy}
                       aria-current={section === id ? 'page' : undefined}
-                      onClick={() => setSection(id)}
+                      onClick={() => go(id)}
                       className={`h-10 justify-start rounded-md px-2.5 text-sm font-normal sm:h-10 lg:w-full ${section === id ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
                     >
                       <Icon className='size-4' />
@@ -90,7 +109,7 @@ export default function HostingWorkspace({ user }) {
           <span className='font-medium text-foreground'>
             {t(`manage.${section}`)}
           </span>
-          {section !== 'drafts' && (
+          {['domains', 'subdomains', 'zones', 'mysql'].includes(section) && (
             <Badge
               variant='outline'
               className='ms-auto gap-1.5 border-teal-200 bg-teal-50 font-normal text-teal-800'
@@ -101,13 +120,16 @@ export default function HostingWorkspace({ user }) {
           )}
         </div>
 
-        {!user.is_staff && (
-          <p className='mb-4 rounded-lg border bg-card p-3 text-sm text-muted-foreground'>
-            {t('manage.staffOnly')}
-          </p>
-        )}
         {section === 'drafts' ? (
           <ProjectWorkspace user={user} />
+        ) : section === 'summary' ? (
+          <WorkspaceSummary go={go} />
+        ) : section === 'projects' ? (
+          <ProjectsPanel user={user} onBusy={setBusy} initialCreate={startWizard} />
+        ) : section === 'ownedDomains' && ownedDomainsEnabled ? (
+          <OwnedDomainsPanel onBusy={setBusy} />
+        ) : user.is_staff && catalogSections.includes(section) ? (
+          <CatalogPanel key={section} kind={section} onBusy={setBusy} />
         ) : section === 'zones' ? (
           <ZonesPanel onBusy={setBusy} />
         ) : section === 'mysql' ? (

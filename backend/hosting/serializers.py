@@ -1,9 +1,12 @@
-from rest_framework import serializers
-from .models import Deployment, Item, Project, Technology, Template, TemplateCategory
 import re
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
+
+from django.db import transaction
+from rest_framework import serializers
+
+from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
 GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
@@ -101,9 +104,35 @@ class TechnologySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "description"]
 
 
+class TemplateSourceConfigSerializer(serializers.ModelSerializer):
+    required_files = serializers.ListField(
+        child=serializers.CharField(max_length=255), max_length=100, required=False,
+    )
+
+    class Meta:
+        model = DeployConfig
+        fields = ["document_root", "required_files"]
+
+    def validate_document_root(self, value):
+        self.validate_relative_path(value or ".")
+        return value
+
+    def validate_required_files(self, paths):
+        for path in paths:
+            self.validate_relative_path(path)
+        return paths
+
+    @staticmethod
+    def validate_relative_path(value):
+        path = PurePosixPath(value)
+        if path.is_absolute() or ".." in path.parts or "\\" in value or ":" in value:
+            raise serializers.ValidationError("Use a relative path inside the project.")
+
+
 class TemplateSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     technology_name = serializers.CharField(source="technology.name", read_only=True)
+    deploy_config = TemplateSourceConfigSerializer(required=False)
 
     class Meta:
         model = Template
@@ -116,7 +145,26 @@ class TemplateSerializer(serializers.ModelSerializer):
             "name",
             "icon",
             "description",
+            "deploy_config",
         ]
+
+    @transaction.atomic
+    def create(self, validated_data):
+        config = validated_data.pop("deploy_config", None)
+        template = super().create(validated_data)
+        if config is not None:
+            DeployConfig.objects.create(template=template, **config)
+        return template
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        config = validated_data.pop("deploy_config", None)
+        template = super().update(instance, validated_data)
+        if config is not None:
+            template.deploy_config, _ = DeployConfig.objects.update_or_create(
+                template=template, defaults=config,
+            )
+        return template
 
 
 
@@ -164,19 +212,33 @@ class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = [
-            "id", "name", "technology", "technology_name",
+            "id", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch",
             "domain", "docroot", "status", "created_at", "updated_at",
         ]
-        read_only_fields = ["status", "created_at", "updated_at"]
+        read_only_fields = ["slug", "owner", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
 
+    def validate_name(self, value):
+        owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
+        projects = Project.objects.filter(owner_id=owner_id, name=value)
+        if self.instance:
+            projects = projects.exclude(pk=self.instance.pk)
+        if projects.exists():
+            raise serializers.ValidationError("You already have a project with this name.")
+        return value
+
     def validate(self, attrs):
+        if self.instance and not (attrs.keys() & {"template", "technology", "source_type", "source_archive", "git_url", "git_branch"}):
+            return attrs
+
         def get(key):
             return attrs.get(key, getattr(self.instance, key, None))
 
         template = get("template")
+        if template and get("technology") != template.technology:
+            raise serializers.ValidationError({"technology": "Use the technology from the selected template."})
         config = getattr(template, "deploy_config", None)
         if config is None:
             raise serializers.ValidationError(

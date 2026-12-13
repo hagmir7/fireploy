@@ -1,0 +1,81 @@
+import { expect, test } from "@playwright/test";
+
+async function activeDomain(page, name) {
+  await page.getByRole("button", { name: "My domains", exact: true }).click();
+  await page.getByRole("button", { name: "Add domain", exact: true }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("textbox", { name: "Domain name", exact: true }).fill(name);
+  await editor.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText(`_fireploy-verify.${name}`)).toBeVisible();
+  await page.getByRole("button", { name: "Verify now" }).click();
+  await expect(page.getByText(/TXT record not detected yet/)).toBeVisible();
+  await page.getByRole("button", { name: "Verify now" }).click();
+  await expect(page.getByText("Hosting setup is in progress.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Verify now" }).click();
+  await expect(page.getByText("The domain is active.", { exact: true })).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+});
+
+test("ZIP project, deployment polling, and plain-text logs", async ({ page }) => {
+  await page.getByRole("button", { name: "New project" }).click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByRole("radio", { name: /Static site/ }).check();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("ZIP archive").setInputFiles({
+    name: "site.zip", mimeType: "application/zip",
+    buffer: Buffer.from("UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==", "base64"),
+  });
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await wizard.getByLabel("Project name").fill("Demo project");
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Demo project" })).toBeVisible();
+  await page.getByRole("button", { name: "Deploy now" }).click();
+  const logs = page.getByLabel("Deployment logs");
+  await expect(logs).toContainText("Preparing workspace", { timeout: 20_000 });
+  await expect(logs).toContainText("Deployment complete", { timeout: 20_000 });
+  await expect(logs).not.toContainText("\x1b");
+  await expect(page.getByText("ad37e580", { exact: true })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/deployment-\d+\.log/);
+});
+
+test("domain verification handles TXT propagation and provisioning", async ({ page }) => {
+  await activeDomain(page, "test.example");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByText(/settings apply on the next deployment/i)).toBeVisible();
+});
+
+test("add and edit a DNS record with the original record name", async ({ page }) => {
+  await activeDomain(page, "dns.example");
+  await page.getByRole("button", { name: "DNS", exact: true }).click();
+  await expect(page.getByLabel("Read only")).toBeVisible();
+  await page.getByRole("button", { name: "Add DNS record" }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("textbox", { name: "Name", exact: true }).fill("www");
+  await editor.getByRole("textbox", { name: "Value", exact: true }).fill("192.0.2.4");
+  await editor.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("192.0.2.4", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit DNS record" }).click();
+  await page.getByLabel("Value", { exact: true }).fill("192.0.2.5");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("192.0.2.5", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "www", exact: true })).toBeVisible();
+});
+
+test("staff catalog is usable in a mobile RTL dashboard", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/ar/dashboard?demo=staff");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await page.getByRole("button", { name: "الفئات", exact: true }).click();
+  await page.getByRole("button", { name: "فئة جديدة", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("الاسم", { exact: true }).fill("تطبيقات الويب");
+  await dialog.getByRole("button", { name: "إنشاء", exact: true }).click();
+  await expect(page.getByText("تطبيقات الويب", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

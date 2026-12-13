@@ -7,9 +7,10 @@ The public frontend now presents Fireploy's free hosting services: static sites,
 Node.js apps (React, Next.js, Vue.js), Laravel/WordPress backends, and MySQL /
 PostgreSQL databases. It includes an interactive service preview, hosting cards,
 signup calls to action, FAQs and a project workspace in all four languages.
-Workspace projects are device-local drafts grouped by the authenticated user ID.
-Staff can manage real domains, subdomains, DNS records and MySQL databases
-through the shared cPanel account. Application deployment is not implemented.
+The workspace supports server-backed projects and separate device-local drafts.
+Staff manage the template catalog and real domains, subdomains, DNS records
+and MySQL databases through the shared cPanel account. Application deployment
+is not implemented.
 Contributors and agents: read AGENTS.md for project rules and the requirement
 to update those rules and the change record with every project change.
 
@@ -264,7 +265,7 @@ CorsMiddleware is before CommonMiddleware and applies only to /api/ routes.
 
 frontend/.env.local:
 
-  NEXT_PUBLIC_API_URL=http://127.0.0.1:8000/api
+  NEXT_PUBLIC_API_URL=/api
 
 This is the API base URL, including /api, without an endpoint suffix. The client
 helper accepts paths such as items/ and health/. NEXT_PUBLIC_ values are public
@@ -378,8 +379,9 @@ Linux Bash:
 
 Open http://127.0.0.1:3000 for the hosting landing page. The service selector
 updates the project preview, signup links open registration, and FAQs expand.
-Sign in to open the workspace and save/remove project drafts on this device.
-Staff also see grouped Domains, Subdomains, DNS Zone Editor and MySQL controls.
+Sign in to create a project from a template or save/remove a device-local draft.
+Staff also see the platform catalog, Domains, Subdomains, DNS Zone Editor
+and MySQL controls.
 The original sample API remains available through /api/health/ and /api/items/;
 use the API commands above to test it directly. Item writes require login and
 a CSRF token. The landing page itself does not depend on the sample item API.
@@ -515,11 +517,19 @@ live repeated-parameter handling and real DNS changes have not been verified.
 Dashboard resource management
 ------------------------------
 Open /dashboard (or /ar/dashboard, /fr/dashboard, /es/dashboard). Staff accounts
-see Domains, Subdomains, DNS Zone Editor and Databases > MySQL. Regular accounts
-see project drafts and an explanation that shared hosting management needs staff
-access. The authenticated profile includes is_staff; every shared-resource API
-also enforces this permission server-side. No per-customer ownership is implied.
+can manage the platform catalog as well as Domains, Subdomains, DNS Zone Editor
+and Databases > MySQL. Members see Projects and Project drafts. The authenticated
+profile includes is_staff, and shared-resource writes enforce the permission
+server-side.
 Use Django admin to mark an appropriate existing administrator account as staff.
+
+Platform catalog: create a category and technology, then create a template with
+its source requirements. The document root and required files use relative paths.
+Projects: choose a configured template and upload a ZIP up to 100 MB or enter
+an HTTPS Git repository and branch. Creating a project saves a workspace record.
+Device-local project drafts remain available separately.
+See README.md for the demo, deployment logs and the member domain console.
+BACKEND_GAPS.md describes the APIs that require additional Django work.
 
 Domains: list/create addon domains, edit document roots and confirm removal.
 Subdomains: list/create subdomains and edit document roots. DNS: choose a zone,

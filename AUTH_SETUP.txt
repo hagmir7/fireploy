@@ -12,9 +12,10 @@ Implemented with django-allauth 65.23.1 (headless browser API):
 
 The authenticated dashboard is now the Fireploy hosting workspace. Its project
 composer supports static sites, Node.js apps, Laravel/WordPress backends and
-MySQL/PostgreSQL databases. Saved projects are explicitly labeled drafts and
-stored on the current device under a user-specific key. Staff additionally
-manage real domains, subdomains, DNS and MySQL through the shared cPanel account.
+MySQL/PostgreSQL databases. Drafts are stored on the current device under a
+user-specific key. The separate Projects screen creates server-backed projects
+from platform templates. Staff manage the catalog as well as real domains,
+subdomains, DNS and MySQL through the shared cPanel account.
 Application deployment is not implemented. MySQL creation shows connection
 credentials once; the UI keeps them only in component memory, never storage.
 Authentication/profile data is still checked by Django before the workspace
@@ -176,7 +177,8 @@ Frontend routes:
   /verify-email?key=..., /complete-signup, /auth/callback, /dashboard
 
 Browser auth requests use same-origin /api/auth/ URLs, independent of the
-NEXT_PUBLIC_API_URL used by the original public demo data helper. Next.js
+NEXT_PUBLIC_API_URL used by the workspace and sample-data API client. Use /api
+for same-origin requests. Next.js
 proxies /api/ and /accounts/ to DJANGO_API_ORIGIN, defaulting to:
 
   DJANGO_API_ORIGIN=http://127.0.0.1:8000
@@ -253,9 +255,10 @@ reload the zone before retrying. No new environment keys or migrations are neede
 
 Dashboard hosting access
 -------------------------
-The authenticated profile returns id, email and is_staff. Live management menus
-require is_staff=true; regular members retain their local drafts. Django enforces
-staff permissions and session/CSRF protection for domains, subdomains, DNS and
+The authenticated profile returns id, email and is_staff. Staff see the platform
+catalog and shared hosting controls. Members can create their own projects and
+keep local drafts. Django enforces staff permissions and session/CSRF protection
+for catalog writes, domains, subdomains, DNS and
 GET/POST /api/mysql/databases/ independently of navigation. These endpoints manage
 a single shared cPanel account, not customer-owned resources. Configure cPanel
 credentials on the server and use an existing administrator account with staff

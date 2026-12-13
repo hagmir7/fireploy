@@ -3,11 +3,12 @@ import re
 from dataclasses import asdict
 
 from django.conf import settings
+from django.db.models import ProtectedError
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import (
     SAFE_METHODS,
@@ -300,23 +301,38 @@ class IsAdminOrReadOnly(BasePermission):
         )
 
 
-class TemplateCategoryViewSet(ModelViewSet):
+class CatalogViewSet(ModelViewSet):
+    permission_classes = [IsAdminOrReadOnly]
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(status=status.HTTP_409_CONFLICT)
+
+
+class TemplateCategoryViewSet(CatalogViewSet):
     queryset = TemplateCategory.objects.all()
     serializer_class = TemplateCategorySerializer
-    permission_classes = [IsAdminOrReadOnly]
 
 
-class TechnologyViewSet(ModelViewSet):
+class TechnologyViewSet(CatalogViewSet):
     queryset = Technology.objects.all()
     serializer_class = TechnologySerializer
-    permission_classes = [IsAdminOrReadOnly]
 
 
-class TemplateViewSet(ModelViewSet):
-    queryset = Template.objects.select_related("category", "technology")
+class TemplateViewSet(CatalogViewSet):
+    queryset = Template.objects.select_related("category", "technology", "deploy_config")
     serializer_class = TemplateSerializer
-    permission_classes = [IsAdminOrReadOnly]
-    filterset_fields = ["category", "technology"]
+    def get_queryset(self):
+        filters = {}
+        for key in ("category", "technology"):
+            value = self.request.query_params.get(key)
+            if value is not None:
+                if not value.isascii() or not value.isdecimal() or len(value) > 18:
+                    raise ValidationError({key: "Select a valid ID."})
+                filters[f"{key}_id"] = int(value)
+        return super().get_queryset().filter(**filters)
 
 
 
@@ -336,6 +352,8 @@ class ProjectViewSet(ModelViewSet):
             provision_workspace(project.owner_id, project.slug)
         except WorkspaceProvisioningError as exc:
             logger.error("Workspace for project %s: %s", project.pk, exc)
+            if project.source_archive:
+                project.source_archive.delete(save=False)
             project.delete()
             raise WorkspaceUnavailable()
 

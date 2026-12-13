@@ -1,0 +1,61 @@
+# Fireploy
+
+Fireploy is a Django and Next.js hosting dashboard. The workspace includes a template catalog, project creation and deployment history, and a domain and DNS console for compatible APIs.
+
+## Run locally
+
+Use Python 3.13 or 3.14 and Node.js 26.14.0.
+
+```bash
+python3 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt
+backend/venv/bin/python backend/init_env.py
+backend/venv/bin/python backend/manage.py migrate
+npm --prefix frontend ci
+python3 dev.py
+```
+
+Open [Fireploy on localhost](http://127.0.0.1:3000). Use an existing staff account to manage templates, categories, technologies, and the shared cPanel tools. See [setup and deployment configuration](README.txt) and [authentication setup](AUTH_SETUP.txt) for Windows commands, email verification, OAuth, and provider credentials.
+
+## API configuration
+
+Copy `frontend/.env.example` to `frontend/.env.local` if you need to override the defaults.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_URL` | `/api` | Workspace API base. The relative default keeps cookies and CSRF on the frontend origin. |
+| `DJANGO_API_ORIGIN` | `http://127.0.0.1:8000` | Server-side proxy destination for Django API and authentication requests. |
+| `NEXT_PUBLIC_OWNED_DOMAINS` | `0` | Set to `1` when the configured API exposes the owner-scoped domain and DNS contract. |
+| `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
+
+Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
+
+## Demo without Django
+
+```bash
+npm --prefix frontend run dev:demo -- --hostname 127.0.0.1 --port 3137
+```
+
+Open the [member demo](http://127.0.0.1:3137/dashboard) or the [staff demo](http://127.0.0.1:3137/dashboard?demo=staff). MSW handles the requests in the browser. A reload resets the demo data. The first TXT verification attempt simulates propagation, and the deployment demo moves through pending, running, and successful states.
+
+## Checks
+
+```bash
+npm --prefix frontend run lint
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
+cd frontend
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright starts the demo on port 3137. The typecheck covers the workspace contract, response schemas and polling scheduler in the project's JavaScript stack.
+
+## Layout
+
+- `frontend/app/[locale]/dashboard/` loads the authenticated workspace.
+- `frontend/components/management/` contains the catalog, projects, deployment history and logs, and domain and DNS screens.
+- `frontend/lib/` contains the API client, route and query helpers, schemas, validation and polling.
+- `frontend/mocks/` and `frontend/tests/` contain the MSW demo and unit and browser tests.
+- `backend/hosting/` contains the Django API and migrations.
