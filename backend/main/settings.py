@@ -20,7 +20,7 @@ MAX_DOMAINS_PER_USER = 5
 
 
 USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
-PLATFORM_DOMAIN = "yourplatform.com"  # your own main domain
+PLATFORM_DOMAIN = os.environ.get("PLATFORM_DOMAIN", "").strip().lower()
 WORKSPACE_MAX_MB = 500                # per user
 
 

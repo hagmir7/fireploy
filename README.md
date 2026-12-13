@@ -55,6 +55,12 @@ Apply the protection to every web server and virtual host that can serve the phy
 
 Set `GIT_WORKSPACE_CHECKOUTS=True` in Django’s `backend/.env`, then restart Django. Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem so Git checkouts can move atomically. Subsequent syncs use the workspace path. For existing projects, **Pull changes** moves the checkout on its next sync, including any local edits. Sync state and locks stay under `GIT_SOURCE_ROOT`.
 
+### Default project domains
+
+Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.
+
+During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to map it to the project's `published/` directory plus the template's document root. A Laravel template with a `public` document root points to `www/users/<user-id>/<project-slug>/published/public`. Open the project Overview to retry incomplete cPanel setup. cPanel routing, DNS and TLS must be available before serving traffic, and the publish directory needs site files before it can display the application.
+
 ### Django application database
 
 SQLite is the local default. The backend requirements install the MySQL driver. To use an existing MySQL server, set `DB_ENGINE=mysql` and the `MYSQL_*` settings in `backend/.env`. `MYSQL_SSL_CA` enables server identity verification for TLS. Review the migration plan before applying migrations and restart Django after changing the environment. See [MySQL setup](README.txt) for the migration commands.

@@ -53,7 +53,10 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
   await wizard.getByRole("button", { name: "Continue" }).click();
   await wizard.getByLabel("Project name").fill("Git demo");
+  await expect(wizard.getByText("git-demo.sites.example.test", { exact: true })).toBeVisible();
+  await wizard.getByLabel("Default project domain").fill("testwebsite");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
   const checkout = page.getByText(/^~\/\.fireploy-git\/\d+\/project-\d+\/demo\/checkout$/);
   await expect(checkout).toBeVisible();

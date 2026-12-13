@@ -12,6 +12,7 @@ const project = name.extend({
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
+  default_domain_status: z.enum(["pending", "provisioning", "active", "failed"]).nullish(),
   created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
 });
 const deployment = z.object({
@@ -48,6 +49,7 @@ export function validateWorkspaceResponse(path, method, status, body) {
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;
+  if (resource === "projects" && item === "domain-options") schema = z.object({ platform_domain: z.string() });
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :
       action === "config" ? domainSettings : domain;

@@ -4,8 +4,12 @@ from pathlib import PurePosixPath
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
+from .exceptions import CPanelValidationError
+from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
+from .services.domains import normalize_docroot
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
+from .services.project_domains import platform_domain
+from .services.subdomains import LABEL_RE
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
 
@@ -197,6 +201,11 @@ class ProjectSerializer(serializers.ModelSerializer):
     technology_name = serializers.CharField(source="technology.name", read_only=True)
     template_name = serializers.CharField(source="template.name", read_only=True)
     git_sync = serializers.SerializerMethodField()
+    default_subdomain = serializers.RegexField(
+        LABEL_RE, max_length=63, required=False, write_only=True,
+        error_messages={"invalid": "Use letters, numbers and hyphens for the subdomain."},
+    )
+    default_domain_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -204,15 +213,20 @@ class ProjectSerializer(serializers.ModelSerializer):
             "id", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
-            "domain", "docroot", "status", "created_at", "updated_at",
+            "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",
         ]
-        read_only_fields = ["slug", "owner", "status", "created_at", "updated_at"]
+        read_only_fields = ["slug", "owner", "domain", "docroot", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
 
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
             return None
         return git_sync_report(project, getattr(project, "_git_sync_result", None))
+
+    def get_default_domain_status(self, project):
+        if project.domain:
+            return next((domain.status for domain in project.domains.all() if domain.name == project.domain), None)
+        return None
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
@@ -224,6 +238,14 @@ class ProjectSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        label = attrs.get("default_subdomain")
+        if label:
+            root = platform_domain()
+            if self.instance or not root:
+                raise serializers.ValidationError({"default_subdomain": "A default domain cannot be selected here."})
+            name = f"{label}.{root}"
+            if len(name) > 253 or Domain.objects.filter(name=name).exists():
+                raise serializers.ValidationError({"default_subdomain": "Choose another subdomain."})
         if self.instance and not (attrs.keys() & {"template", "technology", "source_type", "source_archive", "git_url", "git_branch"}):
             return attrs
 
@@ -238,6 +260,14 @@ class ProjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"template": "This template has no deploy configuration yet."}
             )
+        if label:
+            public_root = PurePosixPath(config.document_root)
+            try:
+                if public_root.is_absolute() or len(config.document_root) > 150:
+                    raise CPanelValidationError("Invalid project document root.")
+                normalize_docroot(str(PurePosixPath("published") / public_root))
+            except CPanelValidationError as exc:
+                raise serializers.ValidationError({"template": "This template needs a valid document root."}) from exc
 
         source_type = get("source_type")
         if source_type == Project.Source.GIT:

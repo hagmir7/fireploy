@@ -195,6 +195,7 @@ This section describes the accumulated implementation, independently of the roll
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and a separate device-local drafts screen. Staff additionally manage the catalog and shared cPanel resources. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
 | GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Project details and sync responses can include the existing checkout path, displayed separately from the hosting directory in the overview. Git is required on the Django host. With `GIT_WORKSPACE_CHECKOUTS=True`, checkouts live under `<workspace>/<user-id>/<project-slug>/source/<source-version>/` and existing checkouts move there on their next sync. Keep workspace sources inaccessible over HTTP and keep sync separate from publishing. |
+| Default project domains | `backend/hosting/services/project_domains.py`, `backend/hosting/views.py`, project wizard and overview | `GET /api/projects/domain-options/` supplies the cPanel-hosted suffix. Project creation optionally accepts a unique `default_subdomain`, reserves the hostname and maps it to `published/<template document root>` inside the owner's workspace. `POST /api/projects/<id>/retry-default-domain/` is owner/staff scoped and verifies the provider document root before reporting the mapping active. DNS, TLS and publishing are separate. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
@@ -327,6 +328,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
 - `GIT_SOURCE_ROOT` sets private Git state, lock, and default checkout storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
 - `GIT_WORKSPACE_CHECKOUTS` defaults to false. Enable it on cPanel only after blocking access to workspace source directories in the server configuration. Locally, configure `LOCAL_WORKSPACE_ROOT` to use this mode. Both paths must live on the same filesystem for atomic checkout placement.
+- `PLATFORM_DOMAIN` opts into default project subdomains and must be present on the configured cPanel account. Use a distinct registered domain from the dashboard and API for user-controlled sites.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
@@ -374,6 +376,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Project domain API, cPanel mapping, project wizard, guides, snapshot | Added optional default subdomain selection with a published document root and retry for incomplete provider setup. | Django checks and all 64 tests passed, with targeted coverage for cPanel mapping, conflicting roots and owner-scoped retry. No migration was needed. Frontend lint, typecheck, unit tests, both project browser scenarios and the cPanel build passed. |
 | 2026-12-13 | Git storage, environment example, guides, snapshot | Support protected Git checkouts under each project’s workspace and move existing checkouts there at their next sync. | Django checks and all 63 tests passed. The Git fixture verified relocation with local edits, fast-forward pull, fresh workspace cloning, and symlink rejection. |
 | 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
 | 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
@@ -383,7 +386,6 @@ npm --prefix frontend run build
 | 2026-12-13 | cPanel frontend build, Tailwind PostCSS, demo boundary, guides, snapshot | Added a Webpack cPanel build that packages standalone Next.js output and static assets when native SWC is unavailable. | WASM-only Webpack and standard Turbopack builds passed. The standalone entrypoint served the Arabic RTL page, compiled Tailwind CSS and a WOFF2 font. ESLint, contract typecheck and frontend tests passed. |
 | 2026-12-13 | Backend requirements, setup guides, snapshot | Consolidated mysqlclient 2.3.2 into the standard backend requirements file and documented Linux build prerequisites. | Requirements dry run, pip dependency consistency, mysqlclient import and Django system checks passed. |
 | 2026-12-13 | Django database settings, MySQL driver, environment example, guides, snapshot | Added environment-based selection for an existing MySQL database, optional CA verification and a pinned mysqlclient dependency. SQLite remains the local default. | All 61 backend tests passed on SQLite. Django system checks and migration consistency passed. Installed and imported mysqlclient 2.3.2 and verified MySQL backend options, TLS parameters and configuration errors without a server connection. |
-| 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -697,6 +699,7 @@ FILE: BACKEND_GAPS.md
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
+| Default project domains | When `PLATFORM_DOMAIN` is configured, Django reserves the selected subdomain and requests a cPanel mapping to the template's published directory. DNS and TLS readiness are outside this check. | The creation wizard previews the address. The project Overview shows its document root and offers an incomplete setup retry. |
 
 ## Assumptions
 
@@ -765,6 +768,12 @@ Before enabling this on cPanel, have the hosting administrator block HTTP access
 Apply the protection to every web server and virtual host that can serve the physical directory. Verify that a harmless test file under a project's `source` directory is inaccessible over HTTP before enabling the setting. Keep that directory out of site document roots.
 
 Set `GIT_WORKSPACE_CHECKOUTS=True` in Django’s `backend/.env`, then restart Django. Keep the workspace and `GIT_SOURCE_ROOT` on the same filesystem so Git checkouts can move atomically. Subsequent syncs use the workspace path. For existing projects, **Pull changes** moves the checkout on its next sync, including any local edits. Sync state and locks stay under `GIT_SOURCE_ROOT`.
+
+### Default project domains
+
+Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.
+
+During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to map it to the project's `published/` directory plus the template's document root. A Laravel template with a `public` document root points to `www/users/<user-id>/<project-slug>/published/public`. Open the project Overview to retry incomplete cPanel setup. cPanel routing, DNS and TLS must be available before serving traffic, and the publish directory needs site files before it can display the application.
 
 ### Django application database
 
@@ -1370,6 +1379,10 @@ www/users/<user-id>/<project-slug>/source/<source-version>/ on cPanel or under
 LOCAL_WORKSPACE_ROOT locally. Source directories must be blocked in the web
 server configuration before enabling this on cPanel. See README.md for the
 server rule and how existing checkouts move on the next sync.
+Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
+project subdomains. cPanel points them at the workspace's published/ directory
+plus the template document root. The project overview can retry setup. See
+README.md for the domain and serving configuration.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -1508,6 +1521,9 @@ EMAIL_USE_TLS=True
 CPANEL_BASE_URL=https://vacca.o2switch.net:2083
 CPANEL_USERNAME=
 CPANEL_PASSWORD=
+# Optional cPanel-hosted base domain for project addresses. Use a separate
+# domain from the dashboard and API when hosting user-controlled content.
+PLATFORM_DOMAIN=
 # Optional local copy for development. The Django process must be able to write here.
 LOCAL_WORKSPACE_ROOT=
 # Git state and default private checkout root. Leave blank to use ~/.fireploy-git.
@@ -2429,8 +2445,12 @@ from pathlib import PurePosixPath
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
+from .exceptions import CPanelValidationError
+from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
+from .services.domains import normalize_docroot
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
+from .services.project_domains import platform_domain
+from .services.subdomains import LABEL_RE
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
 
@@ -2622,6 +2642,11 @@ class ProjectSerializer(serializers.ModelSerializer):
     technology_name = serializers.CharField(source="technology.name", read_only=True)
     template_name = serializers.CharField(source="template.name", read_only=True)
     git_sync = serializers.SerializerMethodField()
+    default_subdomain = serializers.RegexField(
+        LABEL_RE, max_length=63, required=False, write_only=True,
+        error_messages={"invalid": "Use letters, numbers and hyphens for the subdomain."},
+    )
+    default_domain_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -2629,15 +2654,20 @@ class ProjectSerializer(serializers.ModelSerializer):
             "id", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
-            "domain", "docroot", "status", "created_at", "updated_at",
+            "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",
         ]
-        read_only_fields = ["slug", "owner", "status", "created_at", "updated_at"]
+        read_only_fields = ["slug", "owner", "domain", "docroot", "status", "created_at", "updated_at"]
         extra_kwargs = {"template": {"required": True, "allow_null": False}}
 
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
             return None
         return git_sync_report(project, getattr(project, "_git_sync_result", None))
+
+    def get_default_domain_status(self, project):
+        if project.domain:
+            return next((domain.status for domain in project.domains.all() if domain.name == project.domain), None)
+        return None
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
@@ -2649,6 +2679,14 @@ class ProjectSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        label = attrs.get("default_subdomain")
+        if label:
+            root = platform_domain()
+            if self.instance or not root:
+                raise serializers.ValidationError({"default_subdomain": "A default domain cannot be selected here."})
+            name = f"{label}.{root}"
+            if len(name) > 253 or Domain.objects.filter(name=name).exists():
+                raise serializers.ValidationError({"default_subdomain": "Choose another subdomain."})
         if self.instance and not (attrs.keys() & {"template", "technology", "source_type", "source_archive", "git_url", "git_branch"}):
             return attrs
 
@@ -2663,6 +2701,14 @@ class ProjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"template": "This template has no deploy configuration yet."}
             )
+        if label:
+            public_root = PurePosixPath(config.document_root)
+            try:
+                if public_root.is_absolute() or len(config.document_root) > 150:
+                    raise CPanelValidationError("Invalid project document root.")
+                normalize_docroot(str(PurePosixPath("published") / public_root))
+            except CPanelValidationError as exc:
+                raise serializers.ValidationError({"template": "This template needs a valid document root."}) from exc
 
         source_type = get("source_type")
         if source_type == Project.Source.GIT:
@@ -3492,6 +3538,86 @@ def sync_git_source(project):
         return {"revision": "", "error": str(exc)}
     except OSError:
         return {"revision": "", "error": "unavailable"}
+```
+
+FILE: backend/hosting/services/project_domains.py
+```python
+import logging
+from pathlib import PurePosixPath
+
+from django.conf import settings
+from django.db import transaction
+
+from ..exceptions import CPanelConflict, CPanelError, ResourceAlreadyExists, ResourceNotFound
+from ..models import Domain
+from .client import CPanelClient
+from .domains import DOMAIN_RE
+from .subdomains import SubdomainService
+from .workspace import CPANEL_HOME
+
+logger = logging.getLogger(__name__)
+
+
+def platform_domain():
+    root = settings.PLATFORM_DOMAIN
+    if settings.CPANEL_USERNAME == CPANEL_HOME.name and settings.CPANEL_PASSWORD and DOMAIN_RE.fullmatch(root):
+        return root
+    return ""
+
+
+@transaction.atomic
+def reserve_default_domain(project, label):
+    docroot = str(PurePosixPath(project.workspace_rel) / "published" / project.template.deploy_config.document_root)
+    domain, created = Domain.objects.get_or_create(
+        name=f"{label}.{platform_domain()}",
+        defaults={
+            "owner": project.owner,
+            "project": project,
+            "kind": Domain.Kind.SUBDOMAIN,
+            "docroot": docroot,
+        },
+    )
+    if not created:
+        return None
+    project.domain = domain.name
+    project.docroot = domain.docroot
+    project.save(update_fields=["domain", "docroot"])
+    return domain
+
+
+def _canonical_docroot(path):
+    path = path.removeprefix("home:").strip("/")
+    return f"public_html/{path[4:]}" if path.startswith("www/") else path
+
+
+@transaction.atomic
+def configure_default_domain(pk):
+    domain = Domain.objects.select_for_update().get(pk=pk)
+    if domain.status == Domain.Status.ACTIVE:
+        return
+
+    label, _, root = domain.name.partition(".")
+    try:
+        if root != platform_domain():
+            raise CPanelError("The reserved domain differs from the configured platform domain.")
+        with CPanelClient(settings.CPANEL_USERNAME, settings.CPANEL_PASSWORD) as client:
+            service = SubdomainService(client)
+            expected_root = _canonical_docroot(domain.docroot)
+            try:
+                subdomain = service.get(domain.name)
+            except ResourceNotFound:
+                try:
+                    subdomain = service.create_subdomain(label, rootdomain=root, docroot=expected_root)
+                except ResourceAlreadyExists:
+                    subdomain = service.get(domain.name)
+            if subdomain.fqdn != domain.name or _canonical_docroot(subdomain.docroot) != expected_root:
+                raise CPanelConflict("The subdomain points to a different project directory.")
+    except CPanelError as exc:
+        logger.warning("Default domain setup failed for %s: %s", domain.name, exc)
+        domain.status = Domain.Status.FAILED
+    else:
+        domain.status = Domain.Status.ACTIVE
+    domain.save(update_fields=["status", "updated_at"])
 ```
 
 FILE: backend/hosting/services/mysql.py
@@ -5003,9 +5129,10 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .exceptions import CPanelError, ResourceAlreadyExists
-from .models import Technology, TemplateCategory
+from .exceptions import CPanelError, ResourceAlreadyExists, ResourceNotFound
+from .models import DeployConfig, Project, Technology, Template, TemplateCategory
 from .services import AddDomainResult, CreatedDatabase, DatabaseInfo, MySQLService
+from .services.subdomains import Subdomain
 
 
 @override_settings(CPANEL_USERNAME="test", CPANEL_PASSWORD="test-password")
@@ -5151,6 +5278,55 @@ class HostingManagementTests(TestCase):
             self.assertEqual(self.client.get(path).status_code, 404)
             self.assertEqual(self.client.post(f"{path}sync-source/").status_code, 404)
             self.assertEqual(sync.call_count, 2)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", PLATFORM_DOMAIN="sites.example.test")
+    def test_project_default_domain_uses_published_template_root_and_can_retry(self):
+        technology = Technology.objects.create(name="PHP")
+        template = Template.objects.create(
+            name="Laravel", technology=technology, category=TemplateCategory.objects.create(name="Web"),
+        )
+        DeployConfig.objects.create(template=template, document_root="public")
+        payload = {
+            "name": "Test website", "technology": technology.pk, "template": template.pk,
+            "source_type": "git", "git_url": "https://github.com/example/project", "default_subdomain": "testwebsite",
+        }
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get("/api/projects/domain-options/").json(), {"platform_domain": "sites.example.test"})
+        with (
+            patch("hosting.views.provision_workspace"),
+            patch("hosting.views.sync_git_source", return_value={"revision": "", "error": ""}),
+            patch("hosting.services.project_domains.CPanelClient"),
+            patch("hosting.services.project_domains.SubdomainService") as service,
+        ):
+            subdomains = service.return_value
+            subdomains.get.side_effect = ResourceNotFound("Missing")
+            subdomains.create_subdomain.side_effect = CPanelError("Provider temporarily unavailable")
+            response = self.client.post("/api/projects/", payload, format="json")
+            self.assertEqual(response.status_code, 201, response.content)
+            project = response.json()
+            self.assertEqual(project["domain"], "testwebsite.sites.example.test")
+            self.assertEqual(project["default_domain_status"], "failed")
+            docroot = f"www/users/{self.member.pk}/{project['slug']}/published/public"
+            self.assertEqual(project["docroot"], docroot)
+            subdomains.create_subdomain.assert_called_once_with(
+                "testwebsite", rootdomain="sites.example.test", docroot=f"public_html/{docroot[4:]}",
+            )
+
+            retry = f"/api/projects/{project['id']}/retry-default-domain/"
+            self.client.force_login(get_user_model().objects.create_user(username="another-member"))
+            self.assertEqual(self.client.post(retry).status_code, 404)
+            duplicate = self.client.post("/api/projects/", {**payload, "name": "Other"}, format="json")
+            self.assertEqual(duplicate.status_code, 400)
+            self.assertIn("default_subdomain", duplicate.json())
+            self.assertEqual(Project.objects.count(), 1)
+
+            self.client.force_login(self.member)
+            subdomains.get.side_effect = None
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", "public_html/other")
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", f"home:/{docroot}")
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "active")
+            subdomains.create_subdomain.assert_called_once()
 
 
 class MySQLRollbackTests(TestCase):
@@ -5677,6 +5853,7 @@ from .serializers import (
 )
 from .services import CPanelClient, DomainService, SubdomainService
 from .services.git_source import git_sync_report, sync_git_source
+from .services.project_domains import configure_default_domain, platform_domain, reserve_default_domain
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -5974,22 +6151,47 @@ class ProjectViewSet(ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
 
     def get_queryset(self):
-        qs = Project.objects.select_related("technology", "template")
+        qs = Project.objects.select_related("technology", "template").prefetch_related("domains")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
 
     def perform_create(self, serializer):
+        label = serializer.validated_data.pop("default_subdomain", None)
         project = serializer.save(owner=self.request.user)
+        domain = None
         try:
+            if label:
+                domain = reserve_default_domain(project, label)
+                if domain is None:
+                    raise ValidationError({"default_subdomain": "Choose another subdomain."})
             provision_workspace(project.owner_id, project.slug)
-        except WorkspaceProvisioningError as exc:
-            logger.error("Workspace for project %s: %s", project.pk, exc)
+        except (ValidationError, WorkspaceProvisioningError) as exc:
+            if domain is not None:
+                domain.delete()
             if project.source_archive:
                 project.source_archive.delete(save=False)
             project.delete()
-            raise WorkspaceUnavailable()
+            if isinstance(exc, WorkspaceProvisioningError):
+                logger.error("Workspace setup failed: %s", exc)
+                raise WorkspaceUnavailable() from exc
+            raise
+        if domain is not None:
+            configure_default_domain(domain.pk)
         if project.source_type == Project.Source.GIT:
             project._git_sync_result = sync_git_source(project)
+
+    @action(detail=False, methods=["get"], url_path="domain-options")
+    def domain_options(self, request):
+        return Response({"platform_domain": platform_domain()})
+
+    @action(detail=True, methods=["post"], url_path="retry-default-domain")
+    def retry_default_domain(self, request, pk=None):
+        project = self.get_object()
+        domain = project.domains.filter(name=project.domain, kind=Domain.Kind.SUBDOMAIN, parent__isnull=True).first()
+        if domain is None:
+            raise ValidationError("This project has no default domain.")
+        configure_default_domain(domain.pk)
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=True, methods=["post"], url_path="sync-source")
     def sync_source(self, request, pk=None):
@@ -6587,7 +6789,7 @@ MAX_DOMAINS_PER_USER = 5
 
 
 USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
-PLATFORM_DOMAIN = "yourplatform.com"  # your own main domain
+PLATFORM_DOMAIN = os.environ.get("PLATFORM_DOMAIN", "").strip().lower()
 WORKSPACE_MAX_MB = 500                # per user
 
 
@@ -8890,13 +9092,13 @@ FILE: frontend/components/management/project-wizard.jsx
 ```jsx
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Folder, Upload } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { hostingRequest } from "@/lib/hosting-api";
-import { BRANCH_PATTERN, MAX_ZIP_BYTES, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
+import { BRANCH_PATTERN, MAX_ZIP_BYTES, SUBDOMAIN_PATTERN, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
 import { EditorDialog, Feedback, Field, Input, ListState, useCollection } from "./shared";
 import { CatalogIcon } from "./workspace-controls";
 
@@ -8911,9 +9113,21 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [name, setName] = useState("");
+  const [platformDomain, setPlatformDomain] = useState("");
+  const [domainLabel, setDomainLabel] = useState(null);
   const [errors, setErrors] = useState({});
   const [progress, setProgress] = useState(null);
   const controller = useRef(null);
+  const suggestedLabel = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 63).replace(/-+$/, "");
+  const selectedLabel = domainLabel ?? suggestedLabel;
+
+  useEffect(() => {
+    const request = new AbortController();
+    hostingRequest(routes.projectDomainOptions, { signal: request.signal }).then(({ body }) => {
+      if (!request.signal.aborted) setPlatformDomain(body.platform_domain || "");
+    }).catch(() => {});
+    return () => request.abort();
+  }, []);
   const available = templates.rows.filter(row => row.deploy_config !== null);
   const technologies = new Map(available.map(row => [String(row.technology), row.technology_name]));
   const groups = new Map();
@@ -8950,6 +9164,13 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
       return;
     }
     const fields = { name: name.trim(), technology: template.technology, template: template.id, source_type: source };
+    if (platformDomain && selectedLabel) {
+      if (!SUBDOMAIN_PATTERN.test(selectedLabel) || selectedLabel.length + platformDomain.length > 252) {
+        setErrors({ default_subdomain: t("workspace.defaultDomainInvalid") });
+        return;
+      }
+      fields.default_subdomain = selectedLabel;
+    }
     const data = source === "git" ? { ...fields, git_url: url, git_branch: branch } : new FormData();
     if (data instanceof FormData) {
       for (const [key, value] of Object.entries(fields)) data.set(key, String(value));
@@ -9028,6 +9249,15 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
         {step === 2 && <>
           <Input label={t("project.name")} error={fields.name} value={name}
             onChange={event => setName(event.target.value)} required maxLength={150} dir="auto" />
+          {platformDomain && <div className="space-y-2">
+            <Input label={t("workspace.defaultDomain")} error={fields.default_subdomain}
+              value={selectedLabel} maxLength={63} dir="ltr" autoCapitalize="none" spellCheck={false}
+              hint={t("workspace.defaultDomainHint")}
+              onChange={event => setDomainLabel(event.target.value.trim().toLowerCase())} />
+            {selectedLabel && <p className="break-all text-sm text-muted-foreground" dir="ltr">
+              {selectedLabel}.{platformDomain}
+            </p>}
+          </div>}
           <dl className="grid gap-2 rounded-lg border p-3 text-sm">
             <div><dt className="text-muted-foreground">{t("workspace.template")}</dt><dd dir="auto">{template.name}</dd></div>
             <div><dt className="text-muted-foreground">{t("workspace.source")}</dt><dd className="break-all" dir="ltr">{source === "upload" ? archive?.name : `${url} · ${branch}`}</dd></div>
@@ -9089,6 +9319,13 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
     });
   }
 
+  function retryDefaultDomain() {
+    operation.run(async () => {
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}retry-default-domain/`, { method: "POST" });
+      update(body);
+    });
+  }
+
   function rename(event) {
     event.preventDefault();
     const name = new FormData(event.currentTarget).get("name").trim();
@@ -9114,8 +9351,21 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
       </div>}
       <div><dt className="mb-1 text-muted-foreground">{t("contract.tab.domains")}</dt><dd>
         <ul>{domains.rows.filter(row => String(row.project) === String(project.id)).map(row => <li key={row.id}><bdi>{row.name}</bdi></li>)}</ul>
-        {!ownedDomainsEnabled && (project.domain || "—")}
+        {!project.default_domain_status && !ownedDomainsEnabled && (project.domain || "—")}
       </dd></div>
+      {project.default_domain_status && <div>
+        <dt className="mb-1 text-muted-foreground">{t("workspace.defaultDomain")}</dt>
+        <dd className="space-y-2">
+          <bdi className="break-all">{project.domain}</bdi>
+          <code className="block break-all" dir="ltr">{project.docroot}</code>
+          {project.default_domain_status !== "active" && <>
+            <p className="text-muted-foreground">{t("workspace.defaultDomainPending")}</p>
+            <Button type="button" size="sm" variant="outline" disabled={operation.busy} onClick={retryDefaultDomain}>
+              {t("common.retry")}
+            </Button>
+          </>}
+        </dd>
+      </div>}
     </dl>
     {project.source_type === "git" && <section className="mt-5 space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -9136,8 +9386,8 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
       </dl>}
       <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
-      <Feedback operation={operation} />
-    </section>}</>}
+    </section>}
+    <Feedback operation={operation} /></>}
     {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy={initialTab === "deployments"} onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
@@ -11410,6 +11660,7 @@ export const routes = {
   technologies: "technologies/",
   templates: "templates/",
   projects: "projects/",
+  projectDomainOptions: "projects/domain-options/",
   deployments: "deployments/",
   domains: "domains/",
   cpanelDomains: "cpanel/domains",
@@ -11427,6 +11678,7 @@ export function queryRoute(route, values) {
 export const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT"];
 export const MAX_ZIP_BYTES = 100 * 1024 * 1024;
 export const BRANCH_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$/;
+export const SUBDOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** @param {string} value */
 export function validGitUrl(value) {
@@ -11542,6 +11794,7 @@ const project = name.extend({
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
+  default_domain_status: z.enum(["pending", "provisioning", "active", "failed"]).nullish(),
   created_at: z.string(), updated_at: z.string(), git_sync: gitSync.nullish(),
 });
 const deployment = z.object({
@@ -11578,6 +11831,7 @@ export function validateWorkspaceResponse(path, method, status, body) {
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;
+  if (resource === "projects" && item === "domain-options") schema = z.object({ platform_domain: z.string() });
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :
       action === "config" ? domainSettings : domain;
@@ -11996,6 +12250,10 @@ FILE: frontend/messages/ar.json
   "workspace.gitCurrent": "المصدر محدّث بالفعل.",
   "workspace.gitUpdated": "تمت مزامنة المستودع.",
   "workspace.gitCheckout": "نسخة Git الخاصة",
+  "workspace.defaultDomain": "النطاق الافتراضي للمشروع",
+  "workspace.defaultDomainHint": "اختر الجزء الأول من العنوان أو اترك الحقل فارغًا.",
+  "workspace.defaultDomainInvalid": "أدخل نطاقًا فرعيًا صالحًا باستخدام الأحرف الإنجليزية والأرقام والشرطات.",
+  "workspace.defaultDomainPending": "لم يكتمل إعداد النطاق. يمكنك إعادة المحاولة هنا.",
   "workspace.copyGitCheckout": "نسخ مسار نسخة Git",
   "workspace.gitSyncHint": "يحدّث الاستنساخ وسحب التغييرات نسخة Git الخاصة. يستقبل مجلد الاستضافة الملفات عند نشر الموقع.",
   "workspace.gitSyncError.failed": "تعذّرت المزامنة. تأكّد من أن المستودع عام وأن الفرع موجود.",
@@ -12407,6 +12665,10 @@ FILE: frontend/messages/en.json
   "workspace.gitCurrent": "Already up to date.",
   "workspace.gitUpdated": "Repository synced.",
   "workspace.gitCheckout": "Private Git checkout",
+  "workspace.defaultDomain": "Default project domain",
+  "workspace.defaultDomainHint": "Choose the first part of the address, or leave it blank to skip.",
+  "workspace.defaultDomainInvalid": "Enter a valid subdomain using letters, numbers, and hyphens.",
+  "workspace.defaultDomainPending": "The domain setup has not finished. You can retry it here.",
   "workspace.copyGitCheckout": "Copy Git checkout path",
   "workspace.gitSyncHint": "Clone and pull update the private Git checkout. The hosting directory receives files when the site is published.",
   "workspace.gitSyncError.failed": "Could not sync. Check that the repository is public and the branch exists.",
@@ -12818,6 +13080,10 @@ FILE: frontend/messages/es.json
   "workspace.gitCurrent": "Ya está actualizado.",
   "workspace.gitUpdated": "Repositorio sincronizado.",
   "workspace.gitCheckout": "Copia de trabajo privada de Git",
+  "workspace.defaultDomain": "Dominio predeterminado del proyecto",
+  "workspace.defaultDomainHint": "Elige la primera parte de la dirección o deja el campo vacío.",
+  "workspace.defaultDomainInvalid": "Introduce un subdominio válido con letras, números y guiones.",
+  "workspace.defaultDomainPending": "La configuración del dominio sigue pendiente. Puedes reintentarla aquí.",
   "workspace.copyGitCheckout": "Copiar la ruta de la copia de trabajo de Git",
   "workspace.gitSyncHint": "Clonar y traer cambios actualiza la copia de trabajo privada. El directorio de alojamiento recibe los archivos al publicar el sitio.",
   "workspace.gitSyncError.failed": "No se pudo sincronizar. Comprueba que el repositorio sea público y que exista la rama.",
@@ -13229,6 +13495,10 @@ FILE: frontend/messages/fr.json
   "workspace.gitCurrent": "Déjà à jour.",
   "workspace.gitUpdated": "Dépôt synchronisé.",
   "workspace.gitCheckout": "Copie de travail Git privée",
+  "workspace.defaultDomain": "Domaine par défaut du projet",
+  "workspace.defaultDomainHint": "Choisissez le début de l’adresse ou laissez ce champ vide.",
+  "workspace.defaultDomainInvalid": "Saisissez un sous-domaine valide avec des lettres, des chiffres et des tirets.",
+  "workspace.defaultDomainPending": "La configuration du domaine est inachevée. Vous pouvez réessayer ici.",
   "workspace.copyGitCheckout": "Copier le chemin de la copie de travail Git",
   "workspace.gitSyncHint": "Le clonage et la récupération mettent à jour la copie de travail privée. Les fichiers sont placés dans le répertoire d’hébergement lors de la publication du site.",
   "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
@@ -13292,7 +13562,7 @@ export default function DemoProvider({ children }) {
 FILE: frontend/mocks/handlers.mjs
 ```javascript
 import { http, HttpResponse } from "msw";
-import { DNS_TYPES, validateDns, validGitUrl, validRedirect } from "../lib/workspace-contract.mjs";
+import { DNS_TYPES, SUBDOMAIN_PATTERN, validateDns, validGitUrl, validRedirect } from "../lib/workspace-contract.mjs";
 
 export function createDemoHandlers({ staff = false } = {}) {
   const user = { id: 1, email: staff ? "staff@example.test" : "member@example.test", is_staff: staff };
@@ -13408,6 +13678,7 @@ export function createDemoHandlers({ staff = false } = {}) {
     ...catalog("template-categories", categories, row => row, id => templates.some(row => row.category === id)),
     ...catalog("technologies", technologies, row => row, id => templates.some(row => row.technology === id) || projects.some(row => row.technology === id)),
     ...catalog("templates", templates, templateRow, id => projects.some(row => row.template === id)),
+    http.get("/api/projects/domain-options/", () => json({ platform_domain: "sites.example.test" })),
     http.get("/api/projects/", () => json({ results: projects.map(projectRow) })),
     http.post("/api/projects/", async ({ request }) => {
       const multipart = request.headers.get("content-type")?.includes("multipart");
@@ -13417,10 +13688,16 @@ export function createDemoHandlers({ staff = false } = {}) {
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
       if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
+      const domain = data.default_subdomain ? `${data.default_subdomain}.sites.example.test` : "";
+      if (domain && (!SUBDOMAIN_PATTERN.test(data.default_subdomain) || projects.some(row => row.domain === domain))) {
+        return json({ default_subdomain: ["Choose another subdomain."] }, 400);
+      }
       const id = nextId();
       const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
-        git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
+        git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
+        docroot: domain ? `www/users/${user.id}/project-${id}/published` : "",
+        default_domain_status: domain ? "active" : null,
         created_at: now(), updated_at: now(),
         git_sync: data.source_type === "git" ? {
           revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `~/.fireploy-git/${user.id}/project-${id}/demo/checkout`,
@@ -23442,7 +23719,10 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await wizard.getByLabel("Repository URL").fill("https://github.com/example/project");
   await wizard.getByRole("button", { name: "Continue" }).click();
   await wizard.getByLabel("Project name").fill("Git demo");
+  await expect(wizard.getByText("git-demo.sites.example.test", { exact: true })).toBeVisible();
+  await wizard.getByLabel("Default project domain").fill("testwebsite");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
   const checkout = page.getByText(/^~\/\.fireploy-git\/\d+\/project-\d+\/demo\/checkout$/);
   await expect(checkout).toBeVisible();

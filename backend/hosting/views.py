@@ -46,6 +46,7 @@ from .serializers import (
 )
 from .services import CPanelClient, DomainService, SubdomainService
 from .services.git_source import git_sync_report, sync_git_source
+from .services.project_domains import configure_default_domain, platform_domain, reserve_default_domain
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -343,22 +344,47 @@ class ProjectViewSet(ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
 
     def get_queryset(self):
-        qs = Project.objects.select_related("technology", "template")
+        qs = Project.objects.select_related("technology", "template").prefetch_related("domains")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
 
     def perform_create(self, serializer):
+        label = serializer.validated_data.pop("default_subdomain", None)
         project = serializer.save(owner=self.request.user)
+        domain = None
         try:
+            if label:
+                domain = reserve_default_domain(project, label)
+                if domain is None:
+                    raise ValidationError({"default_subdomain": "Choose another subdomain."})
             provision_workspace(project.owner_id, project.slug)
-        except WorkspaceProvisioningError as exc:
-            logger.error("Workspace for project %s: %s", project.pk, exc)
+        except (ValidationError, WorkspaceProvisioningError) as exc:
+            if domain is not None:
+                domain.delete()
             if project.source_archive:
                 project.source_archive.delete(save=False)
             project.delete()
-            raise WorkspaceUnavailable()
+            if isinstance(exc, WorkspaceProvisioningError):
+                logger.error("Workspace setup failed: %s", exc)
+                raise WorkspaceUnavailable() from exc
+            raise
+        if domain is not None:
+            configure_default_domain(domain.pk)
         if project.source_type == Project.Source.GIT:
             project._git_sync_result = sync_git_source(project)
+
+    @action(detail=False, methods=["get"], url_path="domain-options")
+    def domain_options(self, request):
+        return Response({"platform_domain": platform_domain()})
+
+    @action(detail=True, methods=["post"], url_path="retry-default-domain")
+    def retry_default_domain(self, request, pk=None):
+        project = self.get_object()
+        domain = project.domains.filter(name=project.domain, kind=Domain.Kind.SUBDOMAIN, parent__isnull=True).first()
+        if domain is None:
+            raise ValidationError("This project has no default domain.")
+        configure_default_domain(domain.pk)
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=True, methods=["post"], url_path="sync-source")
     def sync_source(self, request, pk=None):

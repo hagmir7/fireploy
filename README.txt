@@ -544,6 +544,10 @@ www/users/<user-id>/<project-slug>/source/<source-version>/ on cPanel or under
 LOCAL_WORKSPACE_ROOT locally. Source directories must be blocked in the web
 server configuration before enabling this on cPanel. See README.md for the
 server rule and how existing checkouts move on the next sync.
+Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
+project subdomains. cPanel points them at the workspace's published/ directory
+plus the template document root. The project overview can retry setup. See
+README.md for the domain and serving configuration.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.

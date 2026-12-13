@@ -7,9 +7,10 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .exceptions import CPanelError, ResourceAlreadyExists
-from .models import Technology, TemplateCategory
+from .exceptions import CPanelError, ResourceAlreadyExists, ResourceNotFound
+from .models import DeployConfig, Project, Technology, Template, TemplateCategory
 from .services import AddDomainResult, CreatedDatabase, DatabaseInfo, MySQLService
+from .services.subdomains import Subdomain
 
 
 @override_settings(CPANEL_USERNAME="test", CPANEL_PASSWORD="test-password")
@@ -155,6 +156,55 @@ class HostingManagementTests(TestCase):
             self.assertEqual(self.client.get(path).status_code, 404)
             self.assertEqual(self.client.post(f"{path}sync-source/").status_code, 404)
             self.assertEqual(sync.call_count, 2)
+
+    @override_settings(CPANEL_USERNAME="sc4agha6919", PLATFORM_DOMAIN="sites.example.test")
+    def test_project_default_domain_uses_published_template_root_and_can_retry(self):
+        technology = Technology.objects.create(name="PHP")
+        template = Template.objects.create(
+            name="Laravel", technology=technology, category=TemplateCategory.objects.create(name="Web"),
+        )
+        DeployConfig.objects.create(template=template, document_root="public")
+        payload = {
+            "name": "Test website", "technology": technology.pk, "template": template.pk,
+            "source_type": "git", "git_url": "https://github.com/example/project", "default_subdomain": "testwebsite",
+        }
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get("/api/projects/domain-options/").json(), {"platform_domain": "sites.example.test"})
+        with (
+            patch("hosting.views.provision_workspace"),
+            patch("hosting.views.sync_git_source", return_value={"revision": "", "error": ""}),
+            patch("hosting.services.project_domains.CPanelClient"),
+            patch("hosting.services.project_domains.SubdomainService") as service,
+        ):
+            subdomains = service.return_value
+            subdomains.get.side_effect = ResourceNotFound("Missing")
+            subdomains.create_subdomain.side_effect = CPanelError("Provider temporarily unavailable")
+            response = self.client.post("/api/projects/", payload, format="json")
+            self.assertEqual(response.status_code, 201, response.content)
+            project = response.json()
+            self.assertEqual(project["domain"], "testwebsite.sites.example.test")
+            self.assertEqual(project["default_domain_status"], "failed")
+            docroot = f"www/users/{self.member.pk}/{project['slug']}/published/public"
+            self.assertEqual(project["docroot"], docroot)
+            subdomains.create_subdomain.assert_called_once_with(
+                "testwebsite", rootdomain="sites.example.test", docroot=f"public_html/{docroot[4:]}",
+            )
+
+            retry = f"/api/projects/{project['id']}/retry-default-domain/"
+            self.client.force_login(get_user_model().objects.create_user(username="another-member"))
+            self.assertEqual(self.client.post(retry).status_code, 404)
+            duplicate = self.client.post("/api/projects/", {**payload, "name": "Other"}, format="json")
+            self.assertEqual(duplicate.status_code, 400)
+            self.assertIn("default_subdomain", duplicate.json())
+            self.assertEqual(Project.objects.count(), 1)
+
+            self.client.force_login(self.member)
+            subdomains.get.side_effect = None
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", "public_html/other")
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", f"home:/{docroot}")
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "active")
+            subdomains.create_subdomain.assert_called_once()
 
 
 class MySQLRollbackTests(TestCase):

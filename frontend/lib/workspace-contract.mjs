@@ -3,6 +3,7 @@ export const routes = {
   technologies: "technologies/",
   templates: "templates/",
   projects: "projects/",
+  projectDomainOptions: "projects/domain-options/",
   deployments: "deployments/",
   domains: "domains/",
   cpanelDomains: "cpanel/domains",
@@ -20,6 +21,7 @@ export function queryRoute(route, values) {
 export const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT"];
 export const MAX_ZIP_BYTES = 100 * 1024 * 1024;
 export const BRANCH_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$/;
+export const SUBDOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** @param {string} value */
 export function validGitUrl(value) {

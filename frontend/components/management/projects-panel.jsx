@@ -32,6 +32,13 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
     });
   }
 
+  function retryDefaultDomain() {
+    operation.run(async () => {
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}retry-default-domain/`, { method: "POST" });
+      update(body);
+    });
+  }
+
   function rename(event) {
     event.preventDefault();
     const name = new FormData(event.currentTarget).get("name").trim();
@@ -57,8 +64,21 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
       </div>}
       <div><dt className="mb-1 text-muted-foreground">{t("contract.tab.domains")}</dt><dd>
         <ul>{domains.rows.filter(row => String(row.project) === String(project.id)).map(row => <li key={row.id}><bdi>{row.name}</bdi></li>)}</ul>
-        {!ownedDomainsEnabled && (project.domain || "—")}
+        {!project.default_domain_status && !ownedDomainsEnabled && (project.domain || "—")}
       </dd></div>
+      {project.default_domain_status && <div>
+        <dt className="mb-1 text-muted-foreground">{t("workspace.defaultDomain")}</dt>
+        <dd className="space-y-2">
+          <bdi className="break-all">{project.domain}</bdi>
+          <code className="block break-all" dir="ltr">{project.docroot}</code>
+          {project.default_domain_status !== "active" && <>
+            <p className="text-muted-foreground">{t("workspace.defaultDomainPending")}</p>
+            <Button type="button" size="sm" variant="outline" disabled={operation.busy} onClick={retryDefaultDomain}>
+              {t("common.retry")}
+            </Button>
+          </>}
+        </dd>
+      </div>}
     </dl>
     {project.source_type === "git" && <section className="mt-5 space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -79,8 +99,8 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
       </dl>}
       <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
-      <Feedback operation={operation} />
-    </section>}</>}
+    </section>}
+    <Feedback operation={operation} /></>}
     {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy={initialTab === "deployments"} onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">

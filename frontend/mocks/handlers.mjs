@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { DNS_TYPES, validateDns, validGitUrl, validRedirect } from "../lib/workspace-contract.mjs";
+import { DNS_TYPES, SUBDOMAIN_PATTERN, validateDns, validGitUrl, validRedirect } from "../lib/workspace-contract.mjs";
 
 export function createDemoHandlers({ staff = false } = {}) {
   const user = { id: 1, email: staff ? "staff@example.test" : "member@example.test", is_staff: staff };
@@ -115,6 +115,7 @@ export function createDemoHandlers({ staff = false } = {}) {
     ...catalog("template-categories", categories, row => row, id => templates.some(row => row.category === id)),
     ...catalog("technologies", technologies, row => row, id => templates.some(row => row.technology === id) || projects.some(row => row.technology === id)),
     ...catalog("templates", templates, templateRow, id => projects.some(row => row.template === id)),
+    http.get("/api/projects/domain-options/", () => json({ platform_domain: "sites.example.test" })),
     http.get("/api/projects/", () => json({ results: projects.map(projectRow) })),
     http.post("/api/projects/", async ({ request }) => {
       const multipart = request.headers.get("content-type")?.includes("multipart");
@@ -124,10 +125,16 @@ export function createDemoHandlers({ staff = false } = {}) {
       if (!data.name?.trim() || byName(projects, data)) return json({ name: ["Enter a unique name."] }, 400);
       if (data.source_type === "git" && !validGitUrl(data.git_url || "")) return json({ git_url: ["Use a public GitHub HTTPS URL."] }, 400);
       if (data.source_type === "upload" && !data.source_archive?.name?.toLowerCase().endsWith(".zip")) return json({ source_archive: ["Upload a ZIP file."] }, 400);
+      const domain = data.default_subdomain ? `${data.default_subdomain}.sites.example.test` : "";
+      if (domain && (!SUBDOMAIN_PATTERN.test(data.default_subdomain) || projects.some(row => row.domain === domain))) {
+        return json({ default_subdomain: ["Choose another subdomain."] }, 400);
+      }
       const id = nextId();
       const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
-        git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
+        git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
+        docroot: domain ? `www/users/${user.id}/project-${id}/published` : "",
+        default_domain_status: domain ? "active" : null,
         created_at: now(), updated_at: now(),
         git_sync: data.source_type === "git" ? {
           revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `~/.fireploy-git/${user.id}/project-${id}/demo/checkout`,

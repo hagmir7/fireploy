@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Folder, Upload } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { hostingRequest } from "@/lib/hosting-api";
-import { BRANCH_PATTERN, MAX_ZIP_BYTES, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
+import { BRANCH_PATTERN, MAX_ZIP_BYTES, SUBDOMAIN_PATTERN, routes, validGitUrl } from "@/lib/workspace-contract.mjs";
 import { EditorDialog, Feedback, Field, Input, ListState, useCollection } from "./shared";
 import { CatalogIcon } from "./workspace-controls";
 
@@ -21,9 +21,21 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [name, setName] = useState("");
+  const [platformDomain, setPlatformDomain] = useState("");
+  const [domainLabel, setDomainLabel] = useState(null);
   const [errors, setErrors] = useState({});
   const [progress, setProgress] = useState(null);
   const controller = useRef(null);
+  const suggestedLabel = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 63).replace(/-+$/, "");
+  const selectedLabel = domainLabel ?? suggestedLabel;
+
+  useEffect(() => {
+    const request = new AbortController();
+    hostingRequest(routes.projectDomainOptions, { signal: request.signal }).then(({ body }) => {
+      if (!request.signal.aborted) setPlatformDomain(body.platform_domain || "");
+    }).catch(() => {});
+    return () => request.abort();
+  }, []);
   const available = templates.rows.filter(row => row.deploy_config !== null);
   const technologies = new Map(available.map(row => [String(row.technology), row.technology_name]));
   const groups = new Map();
@@ -60,6 +72,13 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
       return;
     }
     const fields = { name: name.trim(), technology: template.technology, template: template.id, source_type: source };
+    if (platformDomain && selectedLabel) {
+      if (!SUBDOMAIN_PATTERN.test(selectedLabel) || selectedLabel.length + platformDomain.length > 252) {
+        setErrors({ default_subdomain: t("workspace.defaultDomainInvalid") });
+        return;
+      }
+      fields.default_subdomain = selectedLabel;
+    }
     const data = source === "git" ? { ...fields, git_url: url, git_branch: branch } : new FormData();
     if (data instanceof FormData) {
       for (const [key, value] of Object.entries(fields)) data.set(key, String(value));
@@ -138,6 +157,15 @@ export default function ProjectWizard({ operation, onClose, onCreated }) {
         {step === 2 && <>
           <Input label={t("project.name")} error={fields.name} value={name}
             onChange={event => setName(event.target.value)} required maxLength={150} dir="auto" />
+          {platformDomain && <div className="space-y-2">
+            <Input label={t("workspace.defaultDomain")} error={fields.default_subdomain}
+              value={selectedLabel} maxLength={63} dir="ltr" autoCapitalize="none" spellCheck={false}
+              hint={t("workspace.defaultDomainHint")}
+              onChange={event => setDomainLabel(event.target.value.trim().toLowerCase())} />
+            {selectedLabel && <p className="break-all text-sm text-muted-foreground" dir="ltr">
+              {selectedLabel}.{platformDomain}
+            </p>}
+          </div>}
           <dl className="grid gap-2 rounded-lg border p-3 text-sm">
             <div><dt className="text-muted-foreground">{t("workspace.template")}</dt><dd dir="auto">{template.name}</dd></div>
             <div><dt className="text-muted-foreground">{t("workspace.source")}</dt><dd className="break-all" dir="ltr">{source === "upload" ? archive?.name : `${url} · ${branch}`}</dd></div>
