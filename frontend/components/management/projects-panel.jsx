@@ -11,7 +11,7 @@ import { itemRoute, routes } from "@/lib/workspace-contract.mjs";
 import { DomainAttachments } from "./owned-domains-panel";
 import DeploymentsPanel from "./deployments-panel";
 import ProjectWizard from "./project-wizard";
-import { StatusBadge, WorkspaceTabs } from "./workspace-controls";
+import { CopyButton, StatusBadge, WorkspaceTabs } from "./workspace-controls";
 import { Confirm, Feedback, Input, ListState, Panel, ResourceSearch, useCollection, useOperation } from "./shared";
 
 function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) {
@@ -70,6 +70,13 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
           {t("workspace.gitCommit")} <code dir="ltr" title={git.revision}>{git.revision.slice(0, 8)}</code>
         </span>}
       </div>
+      {git?.checkout && <dl className="text-sm">
+        <dt className="mb-1 text-muted-foreground">{t("workspace.gitCheckout")}</dt>
+        <dd className="flex flex-wrap items-center gap-2">
+          <code className="break-all" dir="ltr">{git.checkout}</code>
+          <CopyButton text={git.checkout} label={t("workspace.copyGitCheckout")} />
+        </dd>
+      </dl>}
       <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
       <Feedback operation={operation} />

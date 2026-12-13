@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from .services.git_source import checkout_directory, git_sync_state, sync_git_source
+from .services.git_source import checkout_directory, git_sync_report, git_sync_state, sync_git_source
 
 
 @skipUnless(shutil.which("git"), "Requires Git")
@@ -47,6 +47,9 @@ class GitSourceTests(SimpleTestCase):
                 self.assertEqual(sync_git_source(project), {"revision": initial, "error": ""})
                 checkout = checkout_directory(project) / "checkout"
                 self.assertEqual((checkout / "README.md").read_text(), "first")
+                self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
+                with patch("hosting.services.git_source.Path.home", return_value=root):
+                    self.assertEqual(git_sync_report(project)["checkout"], f"~/{checkout.relative_to(root).as_posix()}")
 
                 (origin / "README.md").write_text("second")
                 fixture_git(origin, "commit", "-am", "Second commit")

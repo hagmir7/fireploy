@@ -129,7 +129,9 @@ export function createDemoHandlers({ staff = false } = {}) {
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
         created_at: now(), updated_at: now(),
-        git_sync: data.source_type === "git" ? { revision: "a11ce001".padEnd(40, "0"), error: "" } : null };
+        git_sync: data.source_type === "git" ? {
+          revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `~/.fireploy-git/${user.id}/project-${id}/demo/checkout`,
+        } : null };
       projects.unshift(row);
       return json(projectRow(row), 201);
     }),
@@ -137,7 +139,7 @@ export function createDemoHandlers({ staff = false } = {}) {
       const row = find(projects, params.id);
       if (!row) return missing();
       if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
-      row.git_sync = { revision: "a11ce002".padEnd(40, "0"), error: "" };
+      row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {

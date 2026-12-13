@@ -35,7 +35,7 @@ Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` th
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
 
-Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. Source sync does not run Composer or publish the checkout.
+Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
 
 ### Django application database
 

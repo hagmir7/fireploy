@@ -68,6 +68,24 @@ def git_sync_state(project):
         return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
 
 
+def git_sync_report(project, state=None):
+    if state is None:
+        state = git_sync_state(project)
+    if not state["revision"]:
+        return state
+
+    try:
+        checkout = checkout_directory(project) / "checkout"
+        if checkout.is_symlink() or not (checkout / ".git").is_dir():
+            return state
+        home = Path.home().resolve()
+    except (GitSyncError, OSError):
+        return state
+
+    path = f"~/{checkout.relative_to(home).as_posix()}" if checkout.is_relative_to(home) else str(checkout)
+    return {**state, "checkout": path}
+
+
 def _git(*args, cwd):
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TMP", "TEMP", "TMPDIR") if key in os.environ}
     env.update(

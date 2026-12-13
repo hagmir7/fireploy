@@ -6,7 +6,7 @@ const catalog = name.extend({ description: z.string(), icon: z.string().optional
 const template = catalog.extend({
   category: id, category_name: z.string(), technology: id, technology_name: z.string(),
 });
-const gitSync = z.object({ revision: z.string(), error: z.string() });
+const gitSync = z.object({ revision: z.string(), error: z.string(), checkout: z.string().optional() });
 const project = name.extend({
   slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),

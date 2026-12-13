@@ -55,8 +55,11 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await wizard.getByLabel("Project name").fill("Git demo");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  const checkout = page.getByText(/^~\/\.fireploy-git\/\d+\/project-\d+\/demo\/checkout$/);
+  await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();
   await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+  await expect(checkout).toBeVisible();
 });
 
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {

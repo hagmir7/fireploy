@@ -45,7 +45,7 @@ from .serializers import (
     TemplateSerializer,
 )
 from .services import CPanelClient, DomainService, SubdomainService
-from .services.git_source import sync_git_source
+from .services.git_source import git_sync_report, sync_git_source
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -365,7 +365,7 @@ class ProjectViewSet(ModelViewSet):
         project = self.get_object()
         if project.source_type != Project.Source.GIT:
             raise ValidationError("Only Git projects can sync source code.")
-        return Response(sync_git_source(project))
+        return Response(git_sync_report(project, sync_git_source(project)))
 
 
 class DeploymentViewSet(ModelViewSet):

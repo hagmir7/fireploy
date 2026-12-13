@@ -194,7 +194,7 @@ This section describes the accumulated implementation, independently of the roll
 | Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
 | Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and a separate device-local drafts screen. Staff additionally manage the catalog and shared cPanel resources. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
-| GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Git is required on the Django host. Store checkout data under `GIT_SOURCE_ROOT` outside public paths and keep source sync separate from publishing. |
+| GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a private checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. Project details and sync responses can include the existing checkout path, displayed separately from the hosting directory in the overview. Git is required on the Django host. Store checkout data under `GIT_SOURCE_ROOT` outside public paths and keep source sync separate from publishing. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
@@ -372,6 +372,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
 | 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 | 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
 | 2026-12-13 | Locale rules, cPanel test origin, browser test, guides, snapshot | Replaced absolute middleware rewrites and redirects with relative Next.js rules so cPanel listener ports stay internal. Documented building wecima.blog with the api.wecima.blog proxy destination. | ESLint, frontend unit tests, all five Playwright tests and WASM cPanel build passed. Local reverse-proxy checks passed in four locales, preserved queries and cookies, and reached live Django health and auth options. Public frontend redeployment remains pending. |
@@ -381,7 +382,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Dashboard contract, project wizard and details, deployment logs, owned domains and DNS, MSW, API and guides | Implemented the workspace frontend contract with four-language UI, the same-origin default API base, development schema checks, and a backend-free demo. Preserved live cPanel tools and documented pending Django worker and owner-domain integration. | ESLint, contract typecheck, frontend unit tests, production build, all four Playwright demo cases, Django system and migration checks, and all 61 Django tests passed. |
 | 2026-12-13 | Staff catalog, project workspace, API serializers, auth form, four languages, guides, snapshot | Added staff dashboard catalog management and a Projects screen for template-based ZIP and Git project creation. Preserved device-local drafts and used POST for the auth form fallback. | ESLint, frontend test suite, Next.js production build, Django system and migration checks, and all 60 backend tests passed. Chromium with an isolated Django database verified catalog create/edit, denied member catalog writes, ZIP/Git project creation, drafts, mobile and Arabic RTL. |
 | 2026-12-13 | Django model imports, workspace integration, API routes, migration, guides, snapshot | Fixed startup errors and applied the hosting catalog migration. Used separate current project and deployment tables to preserve existing SQLite records. | All 60 backend tests passed. Django reported no pending migrations or model changes. Verified SQLite integrity, five user records and four legacy records in each overlapping table. Fresh SQLite smoke checks passed for project creation, workspace path, ownership, and pending deployment records. |
-| 2026-12-13 | Workspace service, tests, guides, snapshot | Create only the user-ID directory on cPanel and in the optional local test root. | All 60 backend tests passed, including empty local workspaces, exact cPanel paths, and retry after partial creation. Django system and migration checks passed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -740,7 +740,7 @@ Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` th
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.
 
-Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. Source sync does not run Composer or publish the checkout.
+Django needs Git on its `PATH` and a writable private source directory. The default is `~/.fireploy-git`. Set `GIT_SOURCE_ROOT` in `backend/.env` to use a different private directory outside the web root. In the project overview, copy the **Private Git checkout** path to open the cloned files in the Django host’s terminal. The **Hosting directory** is where published files go. Source sync leaves Composer and publishing to the deployment workflow.
 
 ### Django application database
 
@@ -2399,7 +2399,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
-from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_state, github_url
+from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
 
@@ -2606,9 +2606,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
             return None
-        if hasattr(project, "_git_sync_result"):
-            return project._git_sync_result
-        return git_sync_state(project)
+        return git_sync_report(project, getattr(project, "_git_sync_result", None))
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
@@ -3326,6 +3324,24 @@ def git_sync_state(project):
         return _sync_state(checkout_directory(project))
     except (GitSyncError, OSError) as error:
         return {"revision": "", "error": str(error) if isinstance(error, GitSyncError) else "unavailable"}
+
+
+def git_sync_report(project, state=None):
+    if state is None:
+        state = git_sync_state(project)
+    if not state["revision"]:
+        return state
+
+    try:
+        checkout = checkout_directory(project) / "checkout"
+        if checkout.is_symlink() or not (checkout / ".git").is_dir():
+            return state
+        home = Path.home().resolve()
+    except (GitSyncError, OSError):
+        return state
+
+    path = f"~/{checkout.relative_to(home).as_posix()}" if checkout.is_relative_to(home) else str(checkout)
+    return {**state, "checkout": path}
 
 
 def _git(*args, cwd):
@@ -4808,7 +4824,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from .services.git_source import checkout_directory, git_sync_state, sync_git_source
+from .services.git_source import checkout_directory, git_sync_report, git_sync_state, sync_git_source
 
 
 @skipUnless(shutil.which("git"), "Requires Git")
@@ -4847,6 +4863,9 @@ class GitSourceTests(SimpleTestCase):
                 self.assertEqual(sync_git_source(project), {"revision": initial, "error": ""})
                 checkout = checkout_directory(project) / "checkout"
                 self.assertEqual((checkout / "README.md").read_text(), "first")
+                self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
+                with patch("hosting.services.git_source.Path.home", return_value=root):
+                    self.assertEqual(git_sync_report(project)["checkout"], f"~/{checkout.relative_to(root).as_posix()}")
 
                 (origin / "README.md").write_text("second")
                 fixture_git(origin, "commit", "-am", "Second commit")
@@ -5563,7 +5582,7 @@ from .serializers import (
     TemplateSerializer,
 )
 from .services import CPanelClient, DomainService, SubdomainService
-from .services.git_source import sync_git_source
+from .services.git_source import git_sync_report, sync_git_source
 from .services.workspace import WorkspaceProvisioningError, provision_workspace
 
 logger = logging.getLogger(__name__)
@@ -5883,7 +5902,7 @@ class ProjectViewSet(ModelViewSet):
         project = self.get_object()
         if project.source_type != Project.Source.GIT:
             raise ValidationError("Only Git projects can sync source code.")
-        return Response(sync_git_source(project))
+        return Response(git_sync_report(project, sync_git_source(project)))
 
 
 class DeploymentViewSet(ModelViewSet):
@@ -8939,7 +8958,7 @@ import { itemRoute, routes } from "@/lib/workspace-contract.mjs";
 import { DomainAttachments } from "./owned-domains-panel";
 import DeploymentsPanel from "./deployments-panel";
 import ProjectWizard from "./project-wizard";
-import { StatusBadge, WorkspaceTabs } from "./workspace-controls";
+import { CopyButton, StatusBadge, WorkspaceTabs } from "./workspace-controls";
 import { Confirm, Feedback, Input, ListState, Panel, ResourceSearch, useCollection, useOperation } from "./shared";
 
 function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) {
@@ -8998,6 +9017,13 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
           {t("workspace.gitCommit")} <code dir="ltr" title={git.revision}>{git.revision.slice(0, 8)}</code>
         </span>}
       </div>
+      {git?.checkout && <dl className="text-sm">
+        <dt className="mb-1 text-muted-foreground">{t("workspace.gitCheckout")}</dt>
+        <dd className="flex flex-wrap items-center gap-2">
+          <code className="break-all" dir="ltr">{git.checkout}</code>
+          <CopyButton text={git.checkout} label={t("workspace.copyGitCheckout")} />
+        </dd>
+      </dl>}
       <p className="text-sm text-muted-foreground">{t("workspace.gitSyncHint")}</p>
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
       <Feedback operation={operation} />
@@ -11400,7 +11426,7 @@ const catalog = name.extend({ description: z.string(), icon: z.string().optional
 const template = catalog.extend({
   category: id, category_name: z.string(), technology: id, technology_name: z.string(),
 });
-const gitSync = z.object({ revision: z.string(), error: z.string() });
+const gitSync = z.object({ revision: z.string(), error: z.string(), checkout: z.string().optional() });
 const project = name.extend({
   slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
@@ -11772,7 +11798,7 @@ FILE: frontend/messages/ar.json
   "contract.cancelUpload": "إلغاء الرفع",
   "contract.cancelled": "تم إلغاء الطلب.",
   "contract.upstream": "لم يستجب مزود الاستضافة. حاول مجددًا.",
-  "contract.serverPath": "مجلد الخادم",
+  "contract.serverPath": "مجلد الاستضافة",
   "contract.fileWarning": "لن تُحذف ملفات الخادم.",
   "contract.filesRemain": "هل تريد حذف {name}؟ لن تُحذف ملفات الخادم.",
   "contract.project.draft": "مسودة",
@@ -11859,7 +11885,9 @@ FILE: frontend/messages/ar.json
   "workspace.gitCommit": "معرّف الالتزام",
   "workspace.gitCurrent": "المصدر محدّث بالفعل.",
   "workspace.gitUpdated": "تمت مزامنة المستودع.",
-  "workspace.gitSyncHint": "تحدّث المزامنة مصدر المشروع. النشر خطوة منفصلة.",
+  "workspace.gitCheckout": "نسخة Git الخاصة",
+  "workspace.copyGitCheckout": "نسخ مسار نسخة Git",
+  "workspace.gitSyncHint": "يحدّث الاستنساخ وسحب التغييرات نسخة Git الخاصة. يستقبل مجلد الاستضافة الملفات عند نشر الموقع.",
   "workspace.gitSyncError.failed": "تعذّرت المزامنة. تأكّد من أن المستودع عام وأن الفرع موجود.",
   "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
   "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
@@ -12181,7 +12209,7 @@ FILE: frontend/messages/en.json
   "contract.cancelUpload": "Cancel upload",
   "contract.cancelled": "The request was cancelled.",
   "contract.upstream": "The hosting provider did not respond, try again.",
-  "contract.serverPath": "Server directory",
+  "contract.serverPath": "Hosting directory",
   "contract.fileWarning": "Server files are not removed.",
   "contract.filesRemain": "Delete {name}? Server files are not removed.",
   "contract.project.draft": "Draft",
@@ -12268,7 +12296,9 @@ FILE: frontend/messages/en.json
   "workspace.gitCommit": "Commit",
   "workspace.gitCurrent": "Already up to date.",
   "workspace.gitUpdated": "Repository synced.",
-  "workspace.gitSyncHint": "Sync updates the project source. Publishing is a separate step.",
+  "workspace.gitCheckout": "Private Git checkout",
+  "workspace.copyGitCheckout": "Copy Git checkout path",
+  "workspace.gitSyncHint": "Clone and pull update the private Git checkout. The hosting directory receives files when the site is published.",
   "workspace.gitSyncError.failed": "Could not sync. Check that the repository is public and the branch exists.",
   "workspace.gitSyncError.timeout": "GitHub took too long to respond. Try again.",
   "workspace.gitSyncError.conflict": "The checkout has local changes or the branch history changed. The checkout was preserved.",
@@ -12590,7 +12620,7 @@ FILE: frontend/messages/es.json
   "contract.cancelUpload": "Cancelar subida",
   "contract.cancelled": "Se canceló la solicitud.",
   "contract.upstream": "El proveedor de alojamiento no respondió. Inténtalo de nuevo.",
-  "contract.serverPath": "Directorio del servidor",
+  "contract.serverPath": "Directorio de alojamiento",
   "contract.fileWarning": "Los archivos del servidor se conservan.",
   "contract.filesRemain": "¿Eliminar {name}? Los archivos del servidor se conservan.",
   "contract.project.draft": "Borrador",
@@ -12677,7 +12707,9 @@ FILE: frontend/messages/es.json
   "workspace.gitCommit": "Commit",
   "workspace.gitCurrent": "Ya está actualizado.",
   "workspace.gitUpdated": "Repositorio sincronizado.",
-  "workspace.gitSyncHint": "La sincronización actualiza el código fuente. La publicación es un paso aparte.",
+  "workspace.gitCheckout": "Copia de trabajo privada de Git",
+  "workspace.copyGitCheckout": "Copiar la ruta de la copia de trabajo de Git",
+  "workspace.gitSyncHint": "Clonar y traer cambios actualiza la copia de trabajo privada. El directorio de alojamiento recibe los archivos al publicar el sitio.",
   "workspace.gitSyncError.failed": "No se pudo sincronizar. Comprueba que el repositorio sea público y que exista la rama.",
   "workspace.gitSyncError.timeout": "GitHub tardó demasiado en responder. Inténtalo de nuevo.",
   "workspace.gitSyncError.conflict": "La copia contiene cambios locales o cambió el historial de la rama. Se conservó la copia.",
@@ -12999,7 +13031,7 @@ FILE: frontend/messages/fr.json
   "contract.cancelUpload": "Annuler l’envoi",
   "contract.cancelled": "La requête a été annulée.",
   "contract.upstream": "L’hébergeur n’a pas répondu. Réessayez.",
-  "contract.serverPath": "Répertoire du serveur",
+  "contract.serverPath": "Répertoire d’hébergement",
   "contract.fileWarning": "Les fichiers du serveur sont conservés.",
   "contract.filesRemain": "Supprimer {name} ? Les fichiers du serveur sont conservés.",
   "contract.project.draft": "Brouillon",
@@ -13086,7 +13118,9 @@ FILE: frontend/messages/fr.json
   "workspace.gitCommit": "Commit",
   "workspace.gitCurrent": "Déjà à jour.",
   "workspace.gitUpdated": "Dépôt synchronisé.",
-  "workspace.gitSyncHint": "La synchronisation met à jour le code source. La publication est une étape distincte.",
+  "workspace.gitCheckout": "Copie de travail Git privée",
+  "workspace.copyGitCheckout": "Copier le chemin de la copie de travail Git",
+  "workspace.gitSyncHint": "Le clonage et la récupération mettent à jour la copie de travail privée. Les fichiers sont placés dans le répertoire d’hébergement lors de la publication du site.",
   "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
   "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
   "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",
@@ -13278,7 +13312,9 @@ export function createDemoHandlers({ staff = false } = {}) {
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain: "", docroot: "", status: "draft",
         created_at: now(), updated_at: now(),
-        git_sync: data.source_type === "git" ? { revision: "a11ce001".padEnd(40, "0"), error: "" } : null };
+        git_sync: data.source_type === "git" ? {
+          revision: "a11ce001".padEnd(40, "0"), error: "", checkout: `~/.fireploy-git/${user.id}/project-${id}/demo/checkout`,
+        } : null };
       projects.unshift(row);
       return json(projectRow(row), 201);
     }),
@@ -13286,7 +13322,7 @@ export function createDemoHandlers({ staff = false } = {}) {
       const row = find(projects, params.id);
       if (!row) return missing();
       if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
-      row.git_sync = { revision: "a11ce002".padEnd(40, "0"), error: "" };
+      row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
@@ -23298,8 +23334,11 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await wizard.getByLabel("Project name").fill("Git demo");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  const checkout = page.getByText(/^~\/\.fireploy-git\/\d+\/project-\d+\/demo\/checkout$/);
+  await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();
   await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+  await expect(checkout).toBeVisible();
 });
 
 test("domain verification handles TXT propagation and provisioning", async ({ page }) => {

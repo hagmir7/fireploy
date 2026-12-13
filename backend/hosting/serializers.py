@@ -5,7 +5,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .models import DeployConfig, Deployment, Item, Project, Technology, Template, TemplateCategory
-from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_state, github_url
+from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
 
@@ -212,9 +212,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     def get_git_sync(self, project):
         if project.source_type != Project.Source.GIT:
             return None
-        if hasattr(project, "_git_sync_result"):
-            return project._git_sync_result
-        return git_sync_state(project)
+        return git_sync_report(project, getattr(project, "_git_sync_result", None))
 
     def validate_name(self, value):
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.pk
