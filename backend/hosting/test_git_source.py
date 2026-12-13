@@ -78,18 +78,21 @@ class GitSourceTests(SimpleTestCase):
                 with self.settings(GIT_WORKSPACE_CHECKOUTS=True):
                     self.assertEqual(git_sync_report(project)["checkout"], str(checkout))
                     destination = root / "public" / "7" / project.slug
-                    destination.mkdir(parents=True)
+                    (destination / "cgi-bin").mkdir(parents=True)
                     self.assertEqual(sync_git_source(project), {"revision": updated, "error": "conflict"})
                     self.assertFalse(checkout.exists())
                     self.assertEqual((destination / "README.md").read_text(), "local edit")
+                    self.assertTrue((destination / "cgi-bin").is_dir())
                     self.assertEqual(git_sync_report(project)["checkout"], str(destination))
 
                     fixture_git(destination, "restore", "README.md")
+                    (destination / "host-file.txt").write_text("untracked host file")
                     (origin / "README.md").write_text("third")
                     fixture_git(origin, "commit", "-am", "Third commit")
                     latest = fixture_git(origin, "rev-parse", "HEAD")
                     self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
                     self.assertEqual((destination / "README.md").read_text(), "third")
+                    self.assertEqual((destination / "host-file.txt").read_text(), "untracked host file")
 
                     # The previous workspace layout put the checkout below source/<version>.
                     staged = destination.rename(root / "staged")
@@ -97,7 +100,7 @@ class GitSourceTests(SimpleTestCase):
                     nested.parent.mkdir(parents=True)
                     staged.rename(nested)
                     (destination / "existing.txt").write_text("keep this file")
-                    self.assertEqual(sync_git_source(project)["error"], "conflict")
+                    self.assertEqual(sync_git_source(project)["error"], "workspace_occupied")
                     self.assertTrue((nested / ".git").is_dir())
                     self.assertEqual((destination / "existing.txt").read_text(), "keep this file")
                     self.assertEqual(git_sync_report(project)["checkout"], str(nested))
@@ -113,10 +116,28 @@ class GitSourceTests(SimpleTestCase):
 
                     project.slug = "new-project"
                     new_checkout = root / "public" / "7" / project.slug
-                    new_checkout.mkdir()
+                    (new_checkout / "cgi-bin").mkdir(parents=True)
                     self.assertEqual(sync_git_source(project), {"revision": latest, "error": ""})
                     self.assertEqual((new_checkout / "README.md").read_text(), "third")
+                    self.assertFalse(any((new_checkout / "cgi-bin").iterdir()))
                     self.assertFalse((checkout_directory(project) / "checkout").exists())
+
+                    ignored = new_checkout / "incoming.txt"
+                    ignored.write_text("local ignored content")
+                    (new_checkout / ".git" / "info" / "exclude").write_text("incoming.txt\n")
+                    (origin / "incoming.txt").write_text("upstream content")
+                    fixture_git(origin, "add", "incoming.txt")
+                    fixture_git(origin, "commit", "-m", "Track incoming file")
+                    self.assertEqual(sync_git_source(project), {"revision": latest, "error": "conflict"})
+                    self.assertEqual(ignored.read_text(), "local ignored content")
+                    self.assertEqual(fixture_git(new_checkout, "rev-parse", "HEAD"), latest)
+
+                    project.slug = "occupied-project"
+                    occupied_cgi = root / "public" / "7" / project.slug / "cgi-bin"
+                    occupied_cgi.mkdir(parents=True)
+                    (occupied_cgi / "existing.txt").write_text("keep this file")
+                    self.assertEqual(sync_git_source(project)["error"], "workspace_occupied")
+                    self.assertEqual((occupied_cgi / "existing.txt").read_text(), "keep this file")
 
                     project.slug = "unsafe-project"
                     redirected = root / "public" / "7" / project.slug

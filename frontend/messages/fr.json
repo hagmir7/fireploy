@@ -405,6 +405,7 @@
   "workspace.gitSyncError.failed": "La synchronisation a échoué. Vérifiez que le dépôt est public et que la branche existe.",
   "workspace.gitSyncError.timeout": "GitHub a mis trop de temps à répondre. Réessayez.",
   "workspace.gitSyncError.conflict": "La copie contient des modifications locales ou l’historique de la branche a changé. La copie a été conservée.",
+  "workspace.gitSyncError.workspace_occupied": "Le dossier du projet contient des fichiers qui empêchent le clonage. Ces fichiers ont été conservés.",
   "workspace.gitSyncError.unavailable": "Le stockage Git est indisponible. Contactez l’administration de la plateforme.",
   "workspace.gitSyncError.workspace_protection": "L’administrateur de l’hébergement doit bloquer l’accès web public au dossier du projet avant d’y cloner le dépôt.",
   "workspace.gitSyncError.workspace_missing": "Aucun dossier de travail local pour Git n’est configuré sur le serveur Django.",

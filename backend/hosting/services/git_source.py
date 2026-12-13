@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -117,6 +118,46 @@ def _existing_checkout(project, directory):
     return checkout
 
 
+def _workspace_can_receive_checkout(checkout):
+    if checkout.is_symlink():
+        return False
+    if not checkout.exists():
+        return True
+    if not checkout.is_dir():
+        return False
+    cgi_bin = checkout / "cgi-bin"
+    entries = set(checkout.iterdir())
+    return not entries or (
+        entries == {cgi_bin} and not cgi_bin.is_symlink() and cgi_bin.is_dir() and not any(cgi_bin.iterdir())
+    )
+
+
+def _install_checkout(source, checkout):
+    if not _workspace_can_receive_checkout(checkout):
+        raise GitSyncError("workspace_occupied")
+    cgi_bin = checkout / "cgi-bin"
+    if not cgi_bin.exists():
+        source.rename(checkout)
+        return
+
+    source_cgi_bin = source / cgi_bin.name
+    if source_cgi_bin.exists() or source_cgi_bin.is_symlink():
+        raise GitSyncError("workspace_occupied")
+    mode = stat.S_IMODE(cgi_bin.stat().st_mode)
+    source_cgi_bin.mkdir(mode=mode)
+    try:
+        # rmdir succeeds only if the cPanel directory is still empty.
+        cgi_bin.rmdir()
+        try:
+            source.rename(checkout)
+        except OSError:
+            cgi_bin.mkdir(mode=mode, exist_ok=True)
+            raise
+    except OSError:
+        source_cgi_bin.rmdir()
+        raise
+
+
 def _prepare_workspace(project, directory, checkout):
     checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if _has_checkout(checkout):
@@ -127,15 +168,15 @@ def _prepare_workspace(project, directory, checkout):
     old_source = checkout / "source"
     if previous == old_source / directory.name:
         if set(checkout.iterdir()) != {old_source} or set(old_source.iterdir()) != {previous} or parked.exists():
-            raise GitSyncError("conflict")
+            raise GitSyncError("workspace_occupied")
         checkout.rename(parked)
         # If interrupted here, the next sync finds the checkout in the parked workspace.
         previous = parked / "source" / directory.name
-    elif checkout.exists() and (not checkout.is_dir() or any(checkout.iterdir())):
-        raise GitSyncError("conflict")
+    elif not _workspace_can_receive_checkout(checkout):
+        raise GitSyncError("workspace_occupied")
 
     if previous != checkout:
-        previous.rename(checkout)
+        _install_checkout(previous, checkout)
 
 
 def git_sync_report(project, state=None):
@@ -188,21 +229,21 @@ def _update_checkout(project, directory, checkout):
     url = github_url(project.git_url)
     if checkout.is_symlink():
         raise GitSyncError("conflict")
-    if not checkout.exists() or (checkout.is_dir() and not any(checkout.iterdir())):
+    if not _has_checkout(checkout):
+        if not _workspace_can_receive_checkout(checkout):
+            raise GitSyncError("workspace_occupied")
         with TemporaryDirectory(prefix="clone-", dir=directory) as staging:
             source = Path(staging) / "checkout"
             _git("clone", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules",
                  "--branch", project.git_branch, "--", url, str(source), cwd=directory)
             revision = _git("rev-parse", "HEAD", cwd=source)
-            source.rename(checkout)
+            _install_checkout(source, checkout)
             return revision
 
-    if not _has_checkout(checkout):
-        raise GitSyncError("conflict")
     if (
         _git("config", "--local", "--get", "remote.origin.url", cwd=checkout) != url
         or _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=checkout) != project.git_branch
-        or _git("status", "--porcelain", cwd=checkout)
+        or _git("status", "--porcelain", "--untracked-files=no", cwd=checkout)
     ):
         raise GitSyncError("conflict")
     _git("fetch", "--no-tags", "--no-recurse-submodules", "--", url,
@@ -216,7 +257,12 @@ def _update_checkout(project, directory, checkout):
             if str(exc) == "failed":
                 raise GitSyncError("conflict") from exc
             raise
-        _git("merge", "--ff-only", remote, cwd=checkout)
+        try:
+            _git("merge", "--ff-only", "--no-overwrite-ignore", remote, cwd=checkout)
+        except GitSyncError as exc:
+            if str(exc) == "failed":
+                raise GitSyncError("conflict") from exc
+            raise
     return remote
 
 

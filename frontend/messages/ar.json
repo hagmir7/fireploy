@@ -405,6 +405,7 @@
   "workspace.gitSyncError.failed": "تعذّرت المزامنة. تأكّد من أن المستودع عام وأن الفرع موجود.",
   "workspace.gitSyncError.timeout": "استغرق GitHub وقتًا طويلاً للرد. حاول مرة أخرى.",
   "workspace.gitSyncError.conflict": "هناك تغييرات محلية أو تغيّر سجل الفرع. تم الاحتفاظ بالنسخة الحالية.",
+  "workspace.gitSyncError.workspace_occupied": "يحتوي مجلد المشروع على ملفات تمنع استنساخ المستودع. تم الاحتفاظ بهذه الملفات.",
   "workspace.gitSyncError.unavailable": "مخزن مصادر Git غير متاح. اتصل بمسؤول المنصة.",
   "workspace.gitSyncError.workspace_protection": "على مسؤول الاستضافة منع وصول الويب العام إلى مجلد المشروع قبل استنساخ المستودع فيه.",
   "workspace.gitSyncError.workspace_missing": "لم يُضبط مجلد مساحة عمل محلي لـ Git على خادم Django.",
