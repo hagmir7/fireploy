@@ -151,6 +151,20 @@ export function createDemoHandlers({ staff = false } = {}) {
       row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
     }),
+    http.all("/api/projects/:id/deployment-approval/", async ({ params, request }) => {
+      if (!staff) return fail(403, "Staff access is required.");
+      const row = findProject(params.id);
+      if (!row) return missing();
+      const revision = row.source_type === "git" ? row.git_sync?.revision : row.id.toString(16).padStart(64, "0");
+      if (!revision) return fail(400, "Clone the repository before reviewing it.");
+      if (request.method === "POST") {
+        const body = await request.json();
+        if (body.revision !== revision) return fail(400, "The source changed after you opened the review.");
+        row.approved_deployment_source = revision;
+      }
+      const commit_url = row.source_type === "git" ? `${row.git_url.replace(/\.git$/, "")}/commit/${revision}` : undefined;
+      return json({ revision, commit_url, approved: row.approved_deployment_source === revision });
+    }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
       const row = findProject(params.id);
       if (!row) return missing();

@@ -6,7 +6,7 @@ import { useI18n } from "@/components/locale-provider";
 import { hostingRequest, hostingError } from "@/lib/hosting-api";
 import { deploymentDelay, itemRoute, plainLogs, queryRoute, routes } from "@/lib/workspace-contract.mjs";
 import { usePolling } from "@/lib/workspace-polling";
-import { Feedback, ListState, useCollection, useOperation } from "./shared";
+import { EditorDialog, Feedback, ListState, useCollection, useOperation } from "./shared";
 import { CopyButton, StatusBadge } from "./workspace-controls";
 
 function LogViewer({ deployment }) {
@@ -52,13 +52,14 @@ function LogViewer({ deployment }) {
   </div>;
 }
 
-export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
+export default function DeploymentsPanel({ project, projectUuid, canApprove, autoDeploy, onBusy }) {
   const { t, locale } = useI18n();
   const path = queryRoute(routes.deployments, { project });
   const history = useCollection(path);
   const [updated, setUpdated] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [pollError, setPollError] = useState("");
+  const [review, setReview] = useState(null);
   const operation = useOperation(onBusy);
   const rows = updated ?? history.rows;
   const selected = rows.find(row => row.id === selectedId) || rows[0];
@@ -85,15 +86,48 @@ export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
     });
   }
 
+  const approvalPath = `${itemRoute(routes.projects, projectUuid)}deployment-approval/`;
+
+  function reviewSource() {
+    operation.run(async () => {
+      const { body } = await hostingRequest(approvalPath);
+      setReview(body);
+    });
+  }
+
+  function approveSource(event) {
+    event.preventDefault();
+    operation.run(async notice => {
+      await hostingRequest(approvalPath, { method: "POST", data: { revision: review.revision } });
+      setReview(null);
+      notice(t("contract.sourceApproved"));
+    });
+  }
+
   return <div className="min-w-0 space-y-3">
     {autoDeploy && !rows.length && <p className="text-sm text-muted-foreground">{t("contract.deployReady")}</p>}
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={operation.busy || active || history.loading} onClick={deploy}>{t("contract.deployNow")}</Button>
+      {canApprove && <Button size="sm" variant="outline" disabled={operation.busy || active} onClick={reviewSource}>
+        {t("contract.reviewSource")}
+      </Button>}
       <Button size="sm" variant="outline" disabled={operation.busy} onClick={() => {
         setUpdated(null); setPollError(""); history.refresh();
       }}>{t("manage.refresh")}</Button>
     </div>
-    <Feedback operation={operation} />
+    {review ? <EditorDialog title={t("contract.reviewSource")} description={t("contract.sourceReviewHint")}
+      busy={operation.busy} onClose={() => { setReview(null); operation.reset(); }}>
+      <form onSubmit={approveSource} className="space-y-4">
+        <div className="rounded-md bg-muted p-3 text-sm" dir="ltr">
+          {review.commit_url ? <a href={review.commit_url} target="_blank" rel="noopener noreferrer"
+            className="break-all font-mono underline">{review.revision}</a> :
+            <code className="block break-all">{review.revision}</code>}
+        </div>
+        <Feedback operation={operation} />
+        {review.approved ? <p role="status" className="text-sm">{t("contract.sourceApproved")}</p> :
+          <Button type="submit" size="sm" disabled={operation.busy}>{t("contract.approveSource")}</Button>}
+      </form>
+    </EditorDialog> : <Feedback operation={operation} />}
     {pollError && <p role="alert" className="text-sm text-destructive">{pollError}</p>}
     <ListState collection={{ ...history, rows }}>
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)]">

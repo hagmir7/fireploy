@@ -334,7 +334,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Git source sync reports distinct errors for missing workspace protection, missing workspace configuration, an invalid state path, write permissions, different filesystems and failure to start Git. Filesystem failures during relocation preserve the last synced revision when the existing checkout remains available.
 - Initial checkout placement accepts an empty cPanel `cgi-bin` directory as the sole existing entry and preserves it. Occupied destinations produce a separate error. Pulls allow unrelated untracked files and use Git's no-overwrite-ignore option to protect ignored local files.
 - `PLATFORM_DOMAIN` opts into default project subdomains and must be present on the configured cPanel account. Use a distinct registered domain from the dashboard and API for user-controlled sites.
-- `DEPLOY_TRUSTED_SOURCES` is configured in the Django application environment as a JSON mapping from project UUID to an approved Git commit or ZIP SHA-256. Approve only sources, working files and templates trusted to execute on the hosting account. Direct deployment uses the application's Python environment and inherits its working directory for storage compatibility.
+- Staff approve a specific Git commit or ZIP SHA-256 with `GET/POST /api/projects/<uuid>/deployment-approval/`. The review identifies the current source, and approval stores its exact digest on the project. The deployment record pins that digest before launching. `DEPLOY_TRUSTED_SOURCES` remains an environment fallback for projects without saved approval. Approve only sources, working files and templates trusted to execute on the hosting account.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
@@ -382,6 +382,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Deployment approvals, staff dashboard, migration, tests, guides | Save exact Git or ZIP source approvals from the staff deployment screen, pin the revision at launch and retain the environment fallback. | Applied migration 0004 to local SQLite and verified existing project records. All 70 Django tests, frontend lint, typecheck, unit tests and the staff approval browser scenario passed. |
 | 2026-12-13 | Direct deployment launcher, incremental logs, tests, guides, snapshot | Start deployments directly from the API and display command output during execution. Supersede old pending jobs on the next approved start. | Verified there is no cPanel schedule from the interrupted action. All 69 Django tests, lint, typecheck, frontend unit tests, the direct-start browser test and the cPanel build passed. A real subprocess and isolated SQLite database verified immediate Running status, live output and successful publication. No migration was needed. |
 | 2026-12-13 | Deployment queue worker, template steps, cPanel setup, tests, snapshot | Added a scheduled worker for approved Git and ZIP sources using frozen template configurations. Added workspace checks, command output and final deployment status. | Django checks and all 68 tests passed. Worker tests verified snapshot ordering, ZIP publication, Git revision approval and preservation of an existing .env. No migration was needed. Verified the cPanel backend and Python paths read-only. |
 | 2026-12-13 | Django static settings, cPanel admin, deployment guides, snapshot | Configure the static collection root and restore production admin assets. | Django check and all 66 tests passed. Collected and published the matching Django 5.2.20 admin assets on cPanel. Verified all seven stylesheet and script requests from the live admin sign-in page returned HTTP 200 and matched the collected files. |
@@ -391,7 +392,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Git storage diagnostics, translations, guide, snapshot | Report why Git could not use project storage and retain existing checkout status after a failed relocation. | Django system checks and all 66 tests passed, including protection, permissions and cross-filesystem cases. Frontend lint and unit tests passed. |
 | 2026-12-13 | Git checkout placement, cPanel settings, project demo, guides, snapshot | Clone directly into the existing project folder, support safe relocation of old checkouts, and require full project-root HTTP protection on cPanel. | Django system checks and all 65 tests passed. Git fixture covered relocation, local edits, conflicting files, repository identity and fast-forward pull. Frontend lint, unit tests and the project browser check passed. |
 | 2026-12-13 | Default project domains, wizard demo, guides, snapshot | Map new default project domains directly to their project directory and document the public-root layout. | Django system checks and all 64 tests passed. Frontend lint and the project browser check passed. The browser confirmed the hosting and domain paths match. |
-| 2026-12-13 | Project domain API, cPanel mapping, project wizard, guides, snapshot | Added optional default subdomain selection with a published document root and retry for incomplete provider setup. | Django checks and all 64 tests passed, with targeted coverage for cPanel mapping, conflicting roots and owner-scoped retry. No migration was needed. Frontend lint, typecheck, unit tests, both project browser scenarios and the cPanel build passed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -706,7 +706,7 @@ FILE: BACKEND_GAPS.md
 
 | Area | Current Django behavior | Frontend behavior |
 | --- | --- | --- |
-| Deployment execution | `POST /api/deployments/` freezes the template configuration and directly starts a process for an approved Git or ZIP project source. Approvals come from `DEPLOY_TRUSTED_SOURCES` in the Django application environment. Untrusted tenant execution and per-tenant runtime isolation remain unfinished. | The frontend polls running deployments for incremental command output. Past pending records can be superseded by clicking Deploy now. |
+| Deployment execution | `POST /api/deployments/` freezes the template configuration and directly starts a process for an approved Git or ZIP project source. Staff can save revision approvals through the project API. `DEPLOY_TRUSTED_SOURCES` remains an environment fallback. Untrusted tenant execution and per-tenant runtime isolation remain unfinished. | Staff can review and approve an exact revision in the Deployments tab. The frontend polls running deployments for incremental output. |
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
@@ -822,7 +822,9 @@ Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, an
 
 **Deploy now** starts a separate process for that request using a frozen copy of the template configuration. The page polls that deployment while it runs. Command output appears as it becomes available. The process verifies the source and runtime, runs install, build and post-deploy commands in order, and checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL.
 
-Set `DEPLOY_TRUSTED_SOURCES` in the Django application environment to a JSON object mapping the project UUID to its approved Git commit from `git rev-parse HEAD` or uploaded ZIP SHA-256 digest. Restart Django after changing this setting. Use direct deployments for repositories, writable workspaces and staff-authored commands you trust to execute as the hosting account.
+Staff can open the project's **Deployments** tab, choose **Review deployment source**, verify the Git commit or ZIP SHA-256, and click **Approve this revision**. Fireploy saves the exact approval for the project. Project owners can deploy that revision repeatedly. A Git pull that advances the commit or a replacement ZIP requires a new approval. A deployment refuses to run if its approval changes before the process starts.
+
+The existing `DEPLOY_TRUSTED_SOURCES` environment mapping remains available as a fallback for projects without a saved approval. Only approve repositories, working files, and staff-authored template commands you trust to execute as the hosting account.
 
 Git projects must already be cloned into their workspace. ZIP deployments preserve `.env`, `cgi-bin` and the configured writable paths and keep the previous directory in private deployment storage. On cPanel, protect the project root and ensure PHP, Composer or Node is on Django's `PATH`. Click **Deploy now** to supersede old pending jobs and start a fresh deployment.
 
@@ -1454,10 +1456,10 @@ document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
 Keep private source and secrets out of public access. The project overview can
 retry setup or apply a changed template root. See README.md for Laravel
 template fields, Composer installation, and first-time environment setup.
-Deploy now starts a separate process immediately using the template configuration
-and displays its output during execution. Configure DEPLOY_TRUSTED_SOURCES in
-the Django application environment to approve specific Git commits or ZIP
-digests. See README.md for the direct deployment configuration.
+Deploy now starts a process immediately using the template configuration.
+In the Deployments tab, staff can review and approve the current Git commit
+or ZIP digest. Approval persists for that revision. DEPLOY_TRUSTED_SOURCES
+remains an optional fallback. See README.md for direct deployment setup.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -1610,8 +1612,8 @@ GIT_SOURCE_ROOT=
 GIT_WORKSPACE_CHECKOUTS=False
 # On cPanel, set True only after the host blocks access to the raw checkout.
 GIT_PROJECT_ROOT_HTTP_PROTECTED=False
-# Map trusted project UUIDs to Git commit hashes or uploaded ZIP SHA-256 digests.
-# Configure this in the Django application's environment.
+# Optional fallback for staff approvals saved from the Deployments tab.
+# Map project UUIDs to trusted Git commit hashes or uploaded ZIP SHA-256 digests.
 DEPLOY_TRUSTED_SOURCES={}
 ```
 
@@ -1753,7 +1755,7 @@ from django.utils import timezone
 from filelock import FileLock, Timeout
 
 from .models import Deployment, Domain, Project
-from .services.git_source import GitSyncError, _git, private_source_root
+from .services.git_source import GitSyncError, _git, github_url, private_source_root
 from .services.project_domains import configure_default_domain, platform_domain
 from .services.workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
 
@@ -1851,15 +1853,16 @@ def _inside(root, relative):
     return path
 
 
-def _git_revision(root, approved):
+def _git_revision(root, approved=None):
     metadata = root / ".git"
     if not metadata.is_dir() or metadata.is_symlink():
         raise DeployError("Clone the repository into the project workspace before deploying.")
-    if _git("rev-parse", "HEAD", cwd=root) != approved:
+    revision = _git("rev-parse", "HEAD", cwd=root)
+    if approved is not None and revision != approved:
         raise DeployError("The workspace Git revision differs from the approved deployment source.")
     if _git("status", "--porcelain", "--untracked-files=no", cwd=root):
         raise DeployError("The Git workspace contains edits to tracked files.")
-    return approved
+    return revision
 
 
 def _extract_zip(project, root, approved, config):
@@ -1973,16 +1976,18 @@ def _health_check(deployment):
 
 
 def _approved_source(project):
-    approved = settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
+    approved = project.approved_deployment_source or settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
     length = 40 if project.source_type == Project.Source.GIT else 64
     if not isinstance(approved, str) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", approved):
-        raise DeployError("No approved source revision is configured for this project.")
+        raise DeployError("No approved source revision is configured for this project. Staff can approve it from the Deployments tab.")
     return approved
 
 
 def _execute(deployment, state_root):
     project = deployment.project
     approved = _approved_source(project)
+    if deployment.source_ref and deployment.source_ref != approved:
+        raise DeployError("The deployment source approval changed. Start a new deployment.")
     root = _workspace(project)
     with tempfile.TemporaryDirectory(prefix="deployment-", dir=state_root) as directory:
         scratch = Path(directory)
@@ -2017,6 +2022,43 @@ def _lock_root(project):
     lock_root = private_source_root() / str(project.owner_id) / project.slug
     lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return lock_root
+
+
+def review_deployment_source(project, expected_revision=None):
+    try:
+        lock_root = _lock_root(project)
+        with FileLock(lock_root / "sync.lock", timeout=0):
+            project.refresh_from_db(fields=["source_type", "source_archive", "git_url", "git_branch", "approved_deployment_source"])
+            source = {}
+            if project.source_type == Project.Source.GIT:
+                root = _workspace(project)
+                revision = _git_revision(root)
+                repository = github_url(_git("config", "--local", "--get", "remote.origin.url", cwd=root))
+                branch = _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=root)
+                if repository.casefold() != github_url(project.git_url).casefold() or branch != project.git_branch:
+                    raise DeployError("The workspace repository or branch differs from the project settings.")
+                source["commit_url"] = f"{repository.removesuffix('.git')}/commit/{revision}"
+            else:
+                if not project.source_archive:
+                    raise DeployError("The project has no source archive.")
+                with project.source_archive.open("rb") as archive:
+                    revision = hashlib.file_digest(archive, "sha256").hexdigest()
+            if expected_revision is not None:
+                if revision != expected_revision:
+                    raise DeployError("The source changed after you opened the review. Review the new revision before approving.")
+                project.approved_deployment_source = revision
+                project.save(update_fields=["approved_deployment_source"])
+            return {
+                **source,
+                "revision": revision,
+                "approved": revision == (
+                    project.approved_deployment_source or settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid))
+                ),
+            }
+    except Timeout as error:
+        raise DeploymentInProgress("Wait for the current project operation to finish before reviewing its source.") from error
+    except (OSError, GitSyncError) as error:
+        raise DeployError("The current deployment source could not be read.") from error
 
 
 def _fail_running(pk, message):
@@ -2054,7 +2096,7 @@ def reconcile_deployments(project):
 def start_deployment(project):
     snapshot = project.template.deploy_config.snapshot()
     try:
-        _approved_source(project)
+        approved = _approved_source(project)
         _workspace(project)
         lock_root = _lock_root(project)
     except (DeployError, GitSyncError, OSError) as error:
@@ -2071,7 +2113,8 @@ def start_deployment(project):
                 status=Deployment.Status.FAILED, logs="Superseded by a directly started deployment.\n",
             )
             deployment = Deployment.objects.create(
-                project=project, config_snapshot=snapshot, status=Deployment.Status.RUNNING, logs="Starting deployment process.\n",
+                project=project, config_snapshot=snapshot, source_ref=approved,
+                status=Deployment.Status.RUNNING, logs="Starting deployment process.\n",
             )
             diagnostics = None
             try:
@@ -2461,6 +2504,28 @@ class Migration(migrations.Migration):
     ]
 ```
 
+FILE: backend/hosting/migrations/0004_project_approved_deployment_source.py
+```python
+# Generated by Django 5.2.20 on 2026-12-13 20:48
+
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('main', '0003_project_uuid'),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name='project',
+            name='approved_deployment_source',
+            field=models.CharField(blank=True, editable=False, max_length=64),
+        ),
+    ]
+```
+
 FILE: backend/hosting/migrations/__init__.py
 ```python
 ```
@@ -2574,6 +2639,7 @@ class Project(models.Model):
     )
     git_url = models.URLField(max_length=500, blank=True)
     git_branch = models.CharField(max_length=100, blank=True, default="main")
+    approved_deployment_source = models.CharField(max_length=64, blank=True, editable=False)
 
     @property
     def workspace_rel(self) -> str:
@@ -5621,10 +5687,12 @@ class DeploymentWorkerTests(TestCase):
             return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, text=True).stdout.strip()
 
         git("init", "-b", "main")
+        git("remote", "add", "origin", "https://github.com/example/project.git")
         git("add", "public/index.php")
         git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial")
         self.project.source_type = Project.Source.GIT
-        self.project.save(update_fields=["source_type"])
+        self.project.git_url = "https://github.com/example/project"
+        self.project.save(update_fields=["source_type", "git_url"])
 
         rejected = self.start("a" * 40)
         self.run_process(rejected, "a" * 40)
@@ -5640,6 +5708,10 @@ class DeploymentWorkerTests(TestCase):
         self.assertEqual(deployment.status, Deployment.Status.SUCCESS, deployment.logs)
         self.assertEqual((root / ".env").read_text(), "APP_KEY=existing\n")
         self.assertEqual((root / "public" / "build.txt").read_text(), "template\n")
+        staff = get_user_model().objects.create_user(username="git-review-staff", is_staff=True)
+        self.client.force_login(staff)
+        review = self.client.get(f"/api/projects/{self.project.uuid}/deployment-approval/").json()
+        self.assertEqual(review["commit_url"], f"https://github.com/example/project/commit/{revision}")
 
     @override_settings(DEPLOY_TRUSTED_SOURCES={})
     def test_missing_approval_reports_failure_immediately(self):
@@ -5649,6 +5721,36 @@ class DeploymentWorkerTests(TestCase):
         self.assertEqual(response.json()["status"], Deployment.Status.FAILED)
         self.assertIn("No approved source revision", response.json()["logs"])
         launch.assert_not_called()
+
+    @override_settings(DEPLOY_TRUSTED_SOURCES={})
+    def test_staff_can_approve_exact_source_for_member_deployment(self):
+        self.project.source_archive.save("first.zip", SimpleUploadedFile("first.zip", b"first archive"))
+        route = f"/api/projects/{self.project.uuid}/deployment-approval/"
+        first = hashlib.sha256(b"first archive").hexdigest()
+        self.assertEqual(self.client.post(route, {"revision": first}, format="json").status_code, 403)
+
+        staff = get_user_model().objects.create_user(username="deployment-staff", is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(route).json(), {"revision": first, "approved": False})
+        second = hashlib.sha256(b"new archive").hexdigest()
+        self.project.source_archive.save("second.zip", SimpleUploadedFile("second.zip", b"new archive"))
+        self.assertEqual(self.client.post(route, {"revision": first}, format="json").status_code, 400)
+        approval = self.client.post(route, {"revision": second}, format="json")
+        self.assertEqual(approval.json(), {"revision": second, "approved": True})
+
+        self.client.force_login(self.user)
+        with patch("hosting.deploy.subprocess.Popen") as launch, patch("hosting.deploy.Thread"):
+            response = self.client.post("/api/deployments/", {"project": self.project.pk}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["status"], Deployment.Status.RUNNING)
+        self.assertEqual(response.json()["source_ref"], second)
+        launch.assert_called_once()
+
+        Project.objects.filter(pk=self.project.pk).update(approved_deployment_source=first)
+        call_command("run_deployment", response.json()["id"], stdout=io.StringIO())
+        deployment = Deployment.objects.get(pk=response.json()["id"])
+        self.assertEqual(deployment.status, Deployment.Status.FAILED)
+        self.assertIn("source approval changed", deployment.logs)
 ```
 
 FILE: backend/hosting/test_git_source.py
@@ -6579,7 +6681,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from . import serializers
-from .deploy import DeploymentInProgress, reconcile_deployments, start_deployment
+from .deploy import DeployError, DeploymentInProgress, reconcile_deployments, review_deployment_source, start_deployment
 from .exceptions import (
     CPanelConflict,
     CPanelError,
@@ -6969,6 +7071,22 @@ class ProjectViewSet(ModelViewSet):
             if domain is not None:
                 configure_default_domain(domain.pk)
         return Response(git_sync_report(project, state))
+
+    @action(detail=True, methods=["get", "post"], url_path="deployment-approval", permission_classes=[IsAdminUser])
+    def deployment_approval(self, request, pk=None):
+        project = self.get_object()
+        expected = request.data.get("revision") if request.method == "POST" and isinstance(request.data, dict) else None
+        if request.method == "POST" and (not isinstance(expected, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected)):
+            raise ValidationError({"revision": "Review the current source revision before approving."})
+        try:
+            result = review_deployment_source(project, expected_revision=expected)
+        except DeploymentInProgress as error:
+            raise DeploymentConflict(str(error)) from error
+        except DeployError as error:
+            raise ValidationError(str(error)) from error
+        if request.method == "POST":
+            logger.info("Staff user %s approved deployment revision %s for project %s", request.user.pk, expected, project.uuid)
+        return Response(result)
 
 
 class DeploymentViewSet(ModelViewSet):
@@ -9193,7 +9311,7 @@ import { useI18n } from "@/components/locale-provider";
 import { hostingRequest, hostingError } from "@/lib/hosting-api";
 import { deploymentDelay, itemRoute, plainLogs, queryRoute, routes } from "@/lib/workspace-contract.mjs";
 import { usePolling } from "@/lib/workspace-polling";
-import { Feedback, ListState, useCollection, useOperation } from "./shared";
+import { EditorDialog, Feedback, ListState, useCollection, useOperation } from "./shared";
 import { CopyButton, StatusBadge } from "./workspace-controls";
 
 function LogViewer({ deployment }) {
@@ -9239,13 +9357,14 @@ function LogViewer({ deployment }) {
   </div>;
 }
 
-export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
+export default function DeploymentsPanel({ project, projectUuid, canApprove, autoDeploy, onBusy }) {
   const { t, locale } = useI18n();
   const path = queryRoute(routes.deployments, { project });
   const history = useCollection(path);
   const [updated, setUpdated] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [pollError, setPollError] = useState("");
+  const [review, setReview] = useState(null);
   const operation = useOperation(onBusy);
   const rows = updated ?? history.rows;
   const selected = rows.find(row => row.id === selectedId) || rows[0];
@@ -9272,15 +9391,48 @@ export default function DeploymentsPanel({ project, autoDeploy, onBusy }) {
     });
   }
 
+  const approvalPath = `${itemRoute(routes.projects, projectUuid)}deployment-approval/`;
+
+  function reviewSource() {
+    operation.run(async () => {
+      const { body } = await hostingRequest(approvalPath);
+      setReview(body);
+    });
+  }
+
+  function approveSource(event) {
+    event.preventDefault();
+    operation.run(async notice => {
+      await hostingRequest(approvalPath, { method: "POST", data: { revision: review.revision } });
+      setReview(null);
+      notice(t("contract.sourceApproved"));
+    });
+  }
+
   return <div className="min-w-0 space-y-3">
     {autoDeploy && !rows.length && <p className="text-sm text-muted-foreground">{t("contract.deployReady")}</p>}
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={operation.busy || active || history.loading} onClick={deploy}>{t("contract.deployNow")}</Button>
+      {canApprove && <Button size="sm" variant="outline" disabled={operation.busy || active} onClick={reviewSource}>
+        {t("contract.reviewSource")}
+      </Button>}
       <Button size="sm" variant="outline" disabled={operation.busy} onClick={() => {
         setUpdated(null); setPollError(""); history.refresh();
       }}>{t("manage.refresh")}</Button>
     </div>
-    <Feedback operation={operation} />
+    {review ? <EditorDialog title={t("contract.reviewSource")} description={t("contract.sourceReviewHint")}
+      busy={operation.busy} onClose={() => { setReview(null); operation.reset(); }}>
+      <form onSubmit={approveSource} className="space-y-4">
+        <div className="rounded-md bg-muted p-3 text-sm" dir="ltr">
+          {review.commit_url ? <a href={review.commit_url} target="_blank" rel="noopener noreferrer"
+            className="break-all font-mono underline">{review.revision}</a> :
+            <code className="block break-all">{review.revision}</code>}
+        </div>
+        <Feedback operation={operation} />
+        {review.approved ? <p role="status" className="text-sm">{t("contract.sourceApproved")}</p> :
+          <Button type="submit" size="sm" disabled={operation.busy}>{t("contract.approveSource")}</Button>}
+      </form>
+    </EditorDialog> : <Feedback operation={operation} />}
     {pollError && <p role="alert" className="text-sm text-destructive">{pollError}</p>}
     <ListState collection={{ ...history, rows }}>
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)]">
@@ -10205,7 +10357,8 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
     </section>}
     <Feedback operation={operation} /></>}
-    {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy onBusy={onBusy} />}
+    {tab === "deployments" && <DeploymentsPanel project={project.id} projectUuid={project.uuid}
+      canApprove={user.is_staff} autoDeploy onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
       <form onSubmit={rename}><fieldset disabled={operation.busy} className="space-y-3">
@@ -12717,6 +12870,9 @@ export function validateWorkspaceResponse(path, method, status, body) {
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;
+  if (resource === "projects" && action === "deployment-approval") {
+    schema = z.object({ revision: z.string(), approved: z.boolean(), commit_url: z.string().optional() });
+  }
   if (resource === "projects" && item === "domain-options") schema = z.object({ platform_domain: z.string() });
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :
@@ -13061,6 +13217,10 @@ FILE: frontend/messages/ar.json
   "contract.deployNow": "انشر الآن",
   "contract.deployReady": "مشروعك جاهز للنشر.",
   "contract.deployStarted": "بدأ النشر.",
+  "contract.reviewSource": "مراجعة مصدر النشر",
+  "contract.approveSource": "اعتماد هذا الإصدار",
+  "contract.sourceApproved": "تم اعتماد هذا الإصدار للنشر.",
+  "contract.sourceReviewHint": "اعتمد هذا الإصدار بعد مراجعة المصدر وملفات العمل. ستُنفّذ أوامر القالب بصلاحيات حساب الاستضافة.",
   "contract.logs": "سجلات النشر",
   "contract.noLogs": "في انتظار سجلات النشر.",
   "contract.snapshot": "نسخة الإعدادات",
@@ -13483,6 +13643,10 @@ FILE: frontend/messages/en.json
   "contract.deployNow": "Deploy now",
   "contract.deployReady": "Your project is ready to deploy.",
   "contract.deployStarted": "Deployment started.",
+  "contract.reviewSource": "Review deployment source",
+  "contract.approveSource": "Approve this revision",
+  "contract.sourceApproved": "This revision is approved for deployment.",
+  "contract.sourceReviewHint": "Approve this revision only after reviewing the source and working files. Its template commands will run as the hosting account.",
   "contract.logs": "Deployment logs",
   "contract.noLogs": "Waiting for log output.",
   "contract.snapshot": "Configuration snapshot",
@@ -13905,6 +14069,10 @@ FILE: frontend/messages/es.json
   "contract.deployNow": "Desplegar ahora",
   "contract.deployReady": "Tu proyecto está listo para desplegarse.",
   "contract.deployStarted": "Se inició el despliegue.",
+  "contract.reviewSource": "Revisar fuente del despliegue",
+  "contract.approveSource": "Aprobar esta revisión",
+  "contract.sourceApproved": "Esta revisión está aprobada para el despliegue.",
+  "contract.sourceReviewHint": "Aprueba esta revisión después de revisar el código y los archivos de trabajo. Los comandos de la plantilla se ejecutarán con la cuenta de alojamiento.",
   "contract.logs": "Registros del despliegue",
   "contract.noLogs": "Esperando registros.",
   "contract.snapshot": "Copia de la configuración",
@@ -14327,6 +14495,10 @@ FILE: frontend/messages/fr.json
   "contract.deployNow": "Déployer maintenant",
   "contract.deployReady": "Votre projet est prêt à être déployé.",
   "contract.deployStarted": "Déploiement démarré.",
+  "contract.reviewSource": "Vérifier la source du déploiement",
+  "contract.approveSource": "Approuver cette révision",
+  "contract.sourceApproved": "Cette révision est approuvée pour le déploiement.",
+  "contract.sourceReviewHint": "Approuvez cette révision après avoir vérifié le code source et les fichiers de travail. Les commandes du modèle seront exécutées avec le compte d’hébergement.",
   "contract.logs": "Journaux de déploiement",
   "contract.noLogs": "En attente des journaux.",
   "contract.snapshot": "Instantané de la configuration",
@@ -14627,6 +14799,20 @@ export function createDemoHandlers({ staff = false } = {}) {
       if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
       row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
+    }),
+    http.all("/api/projects/:id/deployment-approval/", async ({ params, request }) => {
+      if (!staff) return fail(403, "Staff access is required.");
+      const row = findProject(params.id);
+      if (!row) return missing();
+      const revision = row.source_type === "git" ? row.git_sync?.revision : row.id.toString(16).padStart(64, "0");
+      if (!revision) return fail(400, "Clone the repository before reviewing it.");
+      if (request.method === "POST") {
+        const body = await request.json();
+        if (body.revision !== revision) return fail(400, "The source changed after you opened the review.");
+        row.approved_deployment_source = revision;
+      }
+      const commit_url = row.source_type === "git" ? `${row.git_url.replace(/\.git$/, "")}/commit/${revision}` : undefined;
+      return json({ revision, commit_url, approved: row.approved_deployment_source === revision });
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
       const row = findProject(params.id);
@@ -24629,6 +24815,7 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
 });
 
 test("Git projects display the cloned commit and pull changes", async ({ page }) => {
+  await page.goto("/dashboard?demo=staff");
   await page.getByRole("button", { name: "New project" }).click();
   const wizard = page.getByRole("dialog");
   await wizard.getByRole("radio", { name: /Static site/ }).check();
@@ -24645,6 +24832,13 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText(/^www\/users\/\d+\/project-\d+$/)).toHaveCount(3);
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Deployments", exact: true }).click();
+  await page.getByRole("button", { name: "Review deployment source" }).click();
+  const review = page.getByRole("dialog");
+  await expect(review.getByText(/^a11ce001[0-9a-f]{32}$/)).toBeVisible();
+  await review.getByRole("button", { name: "Approve this revision" }).click();
+  await expect(page.getByText("This revision is approved for deployment.")).toBeVisible();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   const checkout = page.getByRole("button", { name: "Copy Git checkout path" });
   await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();

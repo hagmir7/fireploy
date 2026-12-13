@@ -105,6 +105,7 @@ class Project(models.Model):
     )
     git_url = models.URLField(max_length=500, blank=True)
     git_branch = models.CharField(max_length=100, blank=True, default="main")
+    approved_deployment_source = models.CharField(max_length=64, blank=True, editable=False)
 
     @property
     def workspace_rel(self) -> str:

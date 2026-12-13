@@ -97,7 +97,9 @@ Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, an
 
 **Deploy now** starts a separate process for that request using a frozen copy of the template configuration. The page polls that deployment while it runs. Command output appears as it becomes available. The process verifies the source and runtime, runs install, build and post-deploy commands in order, and checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL.
 
-Set `DEPLOY_TRUSTED_SOURCES` in the Django application environment to a JSON object mapping the project UUID to its approved Git commit from `git rev-parse HEAD` or uploaded ZIP SHA-256 digest. Restart Django after changing this setting. Use direct deployments for repositories, writable workspaces and staff-authored commands you trust to execute as the hosting account.
+Staff can open the project's **Deployments** tab, choose **Review deployment source**, verify the Git commit or ZIP SHA-256, and click **Approve this revision**. Fireploy saves the exact approval for the project. Project owners can deploy that revision repeatedly. A Git pull that advances the commit or a replacement ZIP requires a new approval. A deployment refuses to run if its approval changes before the process starts.
+
+The existing `DEPLOY_TRUSTED_SOURCES` environment mapping remains available as a fallback for projects without a saved approval. Only approve repositories, working files, and staff-authored template commands you trust to execute as the hosting account.
 
 Git projects must already be cloned into their workspace. ZIP deployments preserve `.env`, `cgi-bin` and the configured writable paths and keep the previous directory in private deployment storage. On cPanel, protect the project root and ensure PHP, Composer or Node is on Django's `PATH`. Click **Deploy now** to supersede old pending jobs and start a fresh deployment.
 

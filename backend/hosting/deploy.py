@@ -22,7 +22,7 @@ from django.utils import timezone
 from filelock import FileLock, Timeout
 
 from .models import Deployment, Domain, Project
-from .services.git_source import GitSyncError, _git, private_source_root
+from .services.git_source import GitSyncError, _git, github_url, private_source_root
 from .services.project_domains import configure_default_domain, platform_domain
 from .services.workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
 
@@ -120,15 +120,16 @@ def _inside(root, relative):
     return path
 
 
-def _git_revision(root, approved):
+def _git_revision(root, approved=None):
     metadata = root / ".git"
     if not metadata.is_dir() or metadata.is_symlink():
         raise DeployError("Clone the repository into the project workspace before deploying.")
-    if _git("rev-parse", "HEAD", cwd=root) != approved:
+    revision = _git("rev-parse", "HEAD", cwd=root)
+    if approved is not None and revision != approved:
         raise DeployError("The workspace Git revision differs from the approved deployment source.")
     if _git("status", "--porcelain", "--untracked-files=no", cwd=root):
         raise DeployError("The Git workspace contains edits to tracked files.")
-    return approved
+    return revision
 
 
 def _extract_zip(project, root, approved, config):
@@ -242,16 +243,18 @@ def _health_check(deployment):
 
 
 def _approved_source(project):
-    approved = settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
+    approved = project.approved_deployment_source or settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
     length = 40 if project.source_type == Project.Source.GIT else 64
     if not isinstance(approved, str) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", approved):
-        raise DeployError("No approved source revision is configured for this project.")
+        raise DeployError("No approved source revision is configured for this project. Staff can approve it from the Deployments tab.")
     return approved
 
 
 def _execute(deployment, state_root):
     project = deployment.project
     approved = _approved_source(project)
+    if deployment.source_ref and deployment.source_ref != approved:
+        raise DeployError("The deployment source approval changed. Start a new deployment.")
     root = _workspace(project)
     with tempfile.TemporaryDirectory(prefix="deployment-", dir=state_root) as directory:
         scratch = Path(directory)
@@ -286,6 +289,43 @@ def _lock_root(project):
     lock_root = private_source_root() / str(project.owner_id) / project.slug
     lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return lock_root
+
+
+def review_deployment_source(project, expected_revision=None):
+    try:
+        lock_root = _lock_root(project)
+        with FileLock(lock_root / "sync.lock", timeout=0):
+            project.refresh_from_db(fields=["source_type", "source_archive", "git_url", "git_branch", "approved_deployment_source"])
+            source = {}
+            if project.source_type == Project.Source.GIT:
+                root = _workspace(project)
+                revision = _git_revision(root)
+                repository = github_url(_git("config", "--local", "--get", "remote.origin.url", cwd=root))
+                branch = _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=root)
+                if repository.casefold() != github_url(project.git_url).casefold() or branch != project.git_branch:
+                    raise DeployError("The workspace repository or branch differs from the project settings.")
+                source["commit_url"] = f"{repository.removesuffix('.git')}/commit/{revision}"
+            else:
+                if not project.source_archive:
+                    raise DeployError("The project has no source archive.")
+                with project.source_archive.open("rb") as archive:
+                    revision = hashlib.file_digest(archive, "sha256").hexdigest()
+            if expected_revision is not None:
+                if revision != expected_revision:
+                    raise DeployError("The source changed after you opened the review. Review the new revision before approving.")
+                project.approved_deployment_source = revision
+                project.save(update_fields=["approved_deployment_source"])
+            return {
+                **source,
+                "revision": revision,
+                "approved": revision == (
+                    project.approved_deployment_source or settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid))
+                ),
+            }
+    except Timeout as error:
+        raise DeploymentInProgress("Wait for the current project operation to finish before reviewing its source.") from error
+    except (OSError, GitSyncError) as error:
+        raise DeployError("The current deployment source could not be read.") from error
 
 
 def _fail_running(pk, message):
@@ -323,7 +363,7 @@ def reconcile_deployments(project):
 def start_deployment(project):
     snapshot = project.template.deploy_config.snapshot()
     try:
-        _approved_source(project)
+        approved = _approved_source(project)
         _workspace(project)
         lock_root = _lock_root(project)
     except (DeployError, GitSyncError, OSError) as error:
@@ -340,7 +380,8 @@ def start_deployment(project):
                 status=Deployment.Status.FAILED, logs="Superseded by a directly started deployment.\n",
             )
             deployment = Deployment.objects.create(
-                project=project, config_snapshot=snapshot, status=Deployment.Status.RUNNING, logs="Starting deployment process.\n",
+                project=project, config_snapshot=snapshot, source_ref=approved,
+                status=Deployment.Status.RUNNING, logs="Starting deployment process.\n",
             )
             diagnostics = None
             try:

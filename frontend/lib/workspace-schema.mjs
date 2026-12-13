@@ -49,6 +49,9 @@ export function validateWorkspaceResponse(path, method, status, body) {
   /** @type {import("zod").ZodType | undefined} */
   let schema = schemas[/** @type {keyof typeof schemas} */ (resource)];
   if (resource === "projects" && action === "sync-source") schema = gitSync;
+  if (resource === "projects" && action === "deployment-approval") {
+    schema = z.object({ revision: z.string(), approved: z.boolean(), commit_url: z.string().optional() });
+  }
   if (resource === "projects" && item === "domain-options") schema = z.object({ platform_domain: z.string() });
   if (resource === "domains") {
     schema = action === "zone" ? (method === "GET" ? zone : detail) :

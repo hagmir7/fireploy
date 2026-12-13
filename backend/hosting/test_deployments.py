@@ -100,10 +100,12 @@ class DeploymentWorkerTests(TestCase):
             return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, text=True).stdout.strip()
 
         git("init", "-b", "main")
+        git("remote", "add", "origin", "https://github.com/example/project.git")
         git("add", "public/index.php")
         git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial")
         self.project.source_type = Project.Source.GIT
-        self.project.save(update_fields=["source_type"])
+        self.project.git_url = "https://github.com/example/project"
+        self.project.save(update_fields=["source_type", "git_url"])
 
         rejected = self.start("a" * 40)
         self.run_process(rejected, "a" * 40)
@@ -119,6 +121,10 @@ class DeploymentWorkerTests(TestCase):
         self.assertEqual(deployment.status, Deployment.Status.SUCCESS, deployment.logs)
         self.assertEqual((root / ".env").read_text(), "APP_KEY=existing\n")
         self.assertEqual((root / "public" / "build.txt").read_text(), "template\n")
+        staff = get_user_model().objects.create_user(username="git-review-staff", is_staff=True)
+        self.client.force_login(staff)
+        review = self.client.get(f"/api/projects/{self.project.uuid}/deployment-approval/").json()
+        self.assertEqual(review["commit_url"], f"https://github.com/example/project/commit/{revision}")
 
     @override_settings(DEPLOY_TRUSTED_SOURCES={})
     def test_missing_approval_reports_failure_immediately(self):
@@ -128,3 +134,33 @@ class DeploymentWorkerTests(TestCase):
         self.assertEqual(response.json()["status"], Deployment.Status.FAILED)
         self.assertIn("No approved source revision", response.json()["logs"])
         launch.assert_not_called()
+
+    @override_settings(DEPLOY_TRUSTED_SOURCES={})
+    def test_staff_can_approve_exact_source_for_member_deployment(self):
+        self.project.source_archive.save("first.zip", SimpleUploadedFile("first.zip", b"first archive"))
+        route = f"/api/projects/{self.project.uuid}/deployment-approval/"
+        first = hashlib.sha256(b"first archive").hexdigest()
+        self.assertEqual(self.client.post(route, {"revision": first}, format="json").status_code, 403)
+
+        staff = get_user_model().objects.create_user(username="deployment-staff", is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(route).json(), {"revision": first, "approved": False})
+        second = hashlib.sha256(b"new archive").hexdigest()
+        self.project.source_archive.save("second.zip", SimpleUploadedFile("second.zip", b"new archive"))
+        self.assertEqual(self.client.post(route, {"revision": first}, format="json").status_code, 400)
+        approval = self.client.post(route, {"revision": second}, format="json")
+        self.assertEqual(approval.json(), {"revision": second, "approved": True})
+
+        self.client.force_login(self.user)
+        with patch("hosting.deploy.subprocess.Popen") as launch, patch("hosting.deploy.Thread"):
+            response = self.client.post("/api/deployments/", {"project": self.project.pk}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["status"], Deployment.Status.RUNNING)
+        self.assertEqual(response.json()["source_ref"], second)
+        launch.assert_called_once()
+
+        Project.objects.filter(pk=self.project.pk).update(approved_deployment_source=first)
+        call_command("run_deployment", response.json()["id"], stdout=io.StringIO())
+        deployment = Deployment.objects.get(pk=response.json()["id"])
+        self.assertEqual(deployment.status, Deployment.Status.FAILED)
+        self.assertIn("source approval changed", deployment.logs)

@@ -47,6 +47,7 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
 });
 
 test("Git projects display the cloned commit and pull changes", async ({ page }) => {
+  await page.goto("/dashboard?demo=staff");
   await page.getByRole("button", { name: "New project" }).click();
   const wizard = page.getByRole("dialog");
   await wizard.getByRole("radio", { name: /Static site/ }).check();
@@ -63,6 +64,13 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText(/^www\/users\/\d+\/project-\d+$/)).toHaveCount(3);
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Deployments", exact: true }).click();
+  await page.getByRole("button", { name: "Review deployment source" }).click();
+  const review = page.getByRole("dialog");
+  await expect(review.getByText(/^a11ce001[0-9a-f]{32}$/)).toBeVisible();
+  await review.getByRole("button", { name: "Approve this revision" }).click();
+  await expect(page.getByText("This revision is approved for deployment.")).toBeVisible();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   const checkout = page.getByRole("button", { name: "Copy Git checkout path" });
   await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();

@@ -24,7 +24,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from . import serializers
-from .deploy import DeploymentInProgress, reconcile_deployments, start_deployment
+from .deploy import DeployError, DeploymentInProgress, reconcile_deployments, review_deployment_source, start_deployment
 from .exceptions import (
     CPanelConflict,
     CPanelError,
@@ -414,6 +414,22 @@ class ProjectViewSet(ModelViewSet):
             if domain is not None:
                 configure_default_domain(domain.pk)
         return Response(git_sync_report(project, state))
+
+    @action(detail=True, methods=["get", "post"], url_path="deployment-approval", permission_classes=[IsAdminUser])
+    def deployment_approval(self, request, pk=None):
+        project = self.get_object()
+        expected = request.data.get("revision") if request.method == "POST" and isinstance(request.data, dict) else None
+        if request.method == "POST" and (not isinstance(expected, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected)):
+            raise ValidationError({"revision": "Review the current source revision before approving."})
+        try:
+            result = review_deployment_source(project, expected_revision=expected)
+        except DeploymentInProgress as error:
+            raise DeploymentConflict(str(error)) from error
+        except DeployError as error:
+            raise ValidationError(str(error)) from error
+        if request.method == "POST":
+            logger.info("Staff user %s approved deployment revision %s for project %s", request.user.pk, expected, project.uuid)
+        return Response(result)
 
 
 class DeploymentViewSet(ModelViewSet):

@@ -108,7 +108,8 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
     </section>}
     <Feedback operation={operation} /></>}
-    {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy onBusy={onBusy} />}
+    {tab === "deployments" && <DeploymentsPanel project={project.id} projectUuid={project.uuid}
+      canApprove={user.is_staff} autoDeploy onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
       <form onSubmit={rename}><fieldset disabled={operation.busy} className="space-y-3">
