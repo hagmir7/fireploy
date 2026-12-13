@@ -332,6 +332,12 @@ because native SWC cannot load, run from frontend/:
   npm run build:cpanel
 
 The cPanel build proxies same-origin API traffic to https://api.wecima.blog.
+
+For Django admin CSS and JavaScript on cPanel, run from the deployed backend
+with its Python environment active:
+  DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+cPanel serves the collected assets at https://api.wecima.blog/static/.
+Repeat collection after changes to backend dependencies or static files.
 Export DJANGO_API_ORIGIN before building to override that destination.
 Use server.js as the Node.js application startup file.
 The script uses Webpack and packages the standalone server and static assets.

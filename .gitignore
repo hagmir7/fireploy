@@ -11,5 +11,6 @@ node_modules/
 out/
 .tools/
 project_uploads/
+/backend/staticfiles/
 *.log
 .DS_Store

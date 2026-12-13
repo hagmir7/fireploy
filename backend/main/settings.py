@@ -145,6 +145,7 @@ TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / Path(os.environ.get("DJANGO_STATIC_ROOT", "").strip() or "staticfiles").expanduser()
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Next.js proxies /api/ and /accounts/, including cookies and CSRF headers.

@@ -220,6 +220,11 @@ the Secure flag. The Next.js proxy supplies the forwarded public host, and
 Django trusts X-Forwarded-Host and X-Forwarded-Proto. Only your trusted reverse
 proxy should reach Django; strip/overwrite client-supplied forwarded headers.
 Use a shared Django cache for rate limits if running multiple backend workers.
+Collect Django static files on production deployments. For api.wecima.blog,
+run from the deployed backend with the cPanel Python environment active:
+  DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+The API domain serves the collected files under /static/ so Django admin
+can load its CSS and JavaScript with DEBUG=False.
 
 Verification
 ------------

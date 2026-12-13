@@ -140,6 +140,14 @@ DJANGO_API_ORIGIN=https://api.wecima.blog NEXT_PUBLIC_API_URL=/api npm run build
 
 Django's frontend origin for verification and password reset links is `FRONTEND_URL=https://wecima.blog`. Keep `wecima.blog` and `api.wecima.blog` in Django's host allowlist as appropriate for direct and proxied requests, and trust `https://wecima.blog` for CSRF.
 
+For Django admin CSS and JavaScript on cPanel, run this from the deployed backend directory with its Python environment active:
+
+```bash
+DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+```
+
+cPanel serves that directory at `https://api.wecima.blog/static/`. Repeat collection when backend dependencies or static files change. The default local output is `backend/staticfiles/`.
+
 ## Layout
 
 - `frontend/app/[locale]/dashboard/` loads the authenticated workspace.

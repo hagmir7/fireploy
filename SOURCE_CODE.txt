@@ -29,6 +29,7 @@ node_modules/
 out/
 .tools/
 project_uploads/
+/backend/staticfiles/
 *.log
 .DS_Store
 ```
@@ -327,6 +328,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 ## Environment files and generated files
 
 - Backend keys: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, Google/GitHub client IDs/secrets, email/SMTP settings, server-only cPanel settings, and `LOCAL_WORKSPACE_ROOT` for optional local testing. Refer to `backend/.env.example` for exact names/defaults.
+- `DJANGO_STATIC_ROOT` sets the `collectstatic` destination and defaults to the ignored `backend/staticfiles/` directory. On cPanel, collect into the API domain document root's `static/` directory so its web server serves Django admin assets with `DEBUG=False`.
 - `GIT_SOURCE_ROOT` sets private Git state, lock, and default checkout storage on the Django host and defaults to `~/.fireploy-git`. Keep it outside web document roots and user-managed serving paths.
 - `GIT_WORKSPACE_CHECKOUTS` uses the project folder itself when enabled. Locally, configure `LOCAL_WORKSPACE_ROOT` to use this mode. Keep the workspace and state on the same filesystem for atomic checkout placement. On cPanel, set `GIT_PROJECT_ROOT_HTTP_PROTECTED=True` only after protecting the full checkout at the server level.
 - Git source sync reports distinct errors for missing workspace protection, missing workspace configuration, an invalid state path, write permissions, different filesystems and failure to start Git. Filesystem failures during relocation preserve the last synced revision when the existing checkout remains available.
@@ -379,6 +381,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Django static settings, cPanel admin, deployment guides, snapshot | Configure the static collection root and restore production admin assets. | Django check and all 66 tests passed. Collected and published the matching Django 5.2.20 admin assets on cPanel. Verified all seven stylesheet and script requests from the live admin sign-in page returned HTTP 200 and matched the collected files. |
 | 2026-12-13 | Template document roots, cPanel mapping, Laravel guide, snapshot | Use the template's relative public directory for default subdomains and reconcile existing mappings. Document Laravel environment, Composer, and key setup. | Verified the live laragon.wecima.blog document root ends in /public. All 66 Django tests, lint, typecheck, frontend unit tests and the Git browser scenario passed. No migration was needed. |
 | 2026-12-13 | Git checkout placement, conflict feedback, guide, snapshot | Allow cPanel's empty `cgi-bin` directory during clone and relocation, and allow non-overlapping untracked files during pull. | Confirmed the empty `cgi-bin` was the sole entry in the affected cPanel project. Django system checks and all 66 tests passed, including checkout placement and ignored-file collision protection. Frontend lint and unit tests passed. |
 | 2026-12-13 | Dashboard routes, project API and migration, tests, guides, snapshot | Added section URLs and UUID project and tab URLs. Backfilled existing projects while preserving numeric API routes and owner/staff access. | Applied the local SQLite migration and preserved existing IDs and slugs. Verified unique UUIDs for two pre-existing projects in an isolated migration. All 66 Django tests, frontend lint, typecheck, unit tests, six Playwright cases and the cPanel build passed. Standalone browser checks covered direct links, refresh, French locale and malformed UUIDs. |
@@ -388,7 +391,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Project domain API, cPanel mapping, project wizard, guides, snapshot | Added optional default subdomain selection with a published document root and retry for incomplete provider setup. | Django checks and all 64 tests passed, with targeted coverage for cPanel mapping, conflicting roots and owner-scoped retry. No migration was needed. Frontend lint, typecheck, unit tests, both project browser scenarios and the cPanel build passed. |
 | 2026-12-13 | Git storage, environment example, guides, snapshot | Support protected Git checkouts under each project’s workspace and move existing checkouts there at their next sync. | Django checks and all 63 tests passed. The Git fixture verified relocation with local edits, fast-forward pull, fresh workspace cloning, and symlink rejection. |
 | 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
-| 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -615,6 +617,11 @@ the Secure flag. The Next.js proxy supplies the forwarded public host, and
 Django trusts X-Forwarded-Host and X-Forwarded-Proto. Only your trusted reverse
 proxy should reach Django; strip/overwrite client-supplied forwarded headers.
 Use a shared Django cache for rate limits if running multiple backend workers.
+Collect Django static files on production deployments. For api.wecima.blog,
+run from the deployed backend with the cPanel Python environment active:
+  DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+The API domain serves the collected files under /static/ so Django admin
+can load its CSS and JavaScript with DEBUG=False.
 
 Verification
 ------------
@@ -856,6 +863,14 @@ DJANGO_API_ORIGIN=https://api.wecima.blog NEXT_PUBLIC_API_URL=/api npm run build
 ```
 
 Django's frontend origin for verification and password reset links is `FRONTEND_URL=https://wecima.blog`. Keep `wecima.blog` and `api.wecima.blog` in Django's host allowlist as appropriate for direct and proxied requests, and trust `https://wecima.blog` for CSRF.
+
+For Django admin CSS and JavaScript on cPanel, run this from the deployed backend directory with its Python environment active:
+
+```bash
+DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+```
+
+cPanel serves that directory at `https://api.wecima.blog/static/`. Repeat collection when backend dependencies or static files change. The default local output is `backend/staticfiles/`.
 
 ## Layout
 
@@ -1202,6 +1217,12 @@ because native SWC cannot load, run from frontend/:
   npm run build:cpanel
 
 The cPanel build proxies same-origin API traffic to https://api.wecima.blog.
+
+For Django admin CSS and JavaScript on cPanel, run from the deployed backend
+with its Python environment active:
+  DJANGO_STATIC_ROOT=/home/sc4agha6919/api.wecima.blog/static python manage.py collectstatic --noinput
+cPanel serves the collected assets at https://api.wecima.blog/static/.
+Repeat collection after changes to backend dependencies or static files.
 Export DJANGO_API_ORIGIN before building to override that destination.
 Use server.js as the Node.js application startup file.
 The script uses Webpack and packages the standalone server and static assets.
@@ -1532,6 +1553,9 @@ FILE: backend/.env.example
 SECRET_KEY=replace-with-a-generated-secret
 # Development only: DEBUG=True disables failed-login lockouts; use False in production.
 DEBUG=True
+# Collected Django assets. Set this to the static/ folder in the production
+# API domain's document root when the web server serves /static/ directly.
+DJANGO_STATIC_ROOT=
 # Django application database. Set DB_ENGINE=mysql after configuring the server below.
 DB_ENGINE=sqlite
 MYSQL_DATABASE=
@@ -7245,6 +7269,7 @@ TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / Path(os.environ.get("DJANGO_STATIC_ROOT", "").strip() or "staticfiles").expanduser()
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Next.js proxies /api/ and /accounts/, including cookies and CSRF headers.
