@@ -79,7 +79,7 @@ composer.lock
 public/index.php
 ```
 
-From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. The current Fireploy dashboard queues deployments, so run these commands in the project's hosting environment until an isolated deployment worker is available.
+From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. A configured deployment worker can run these commands as template steps. On an account without a worker, run them in the project's hosting environment.
 
 ```bash
 if [ ! -e .env ]; then
@@ -92,6 +92,21 @@ fi
 ```
 
 Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+
+### Deployment worker
+
+**Deploy now** queues a job with a frozen copy of the template configuration. The worker verifies the source, checks required files and the configured runtime, runs install, build and post-deploy commands in Bash in order, then checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL. The deployment log records progress and failures.
+
+Use this worker only for repositories, writable workspaces and staff-authored template commands you trust to run as the hosting account. In the worker environment, set `DEPLOY_TRUSTED_SOURCES` to a JSON object mapping each approved project UUID to the exact Git commit from `git rev-parse HEAD` or the uploaded ZIP's SHA-256 digest. Update the approval after reviewing a new revision. Git projects must already be cloned into their project workspace. For deployed ZIP projects the worker preserves `.env`, `cgi-bin` and the configured writable paths, and keeps the previous directory in private deployment storage. Apply cPanel project-root HTTP protection before running the worker.
+
+Run a pass from the deployed backend with its Python environment and the project's PHP, Composer or Node tools on `PATH`:
+
+```bash
+cd /home/sc4agha6919/public_html/fireploy/backend
+/home/sc4agha6919/virtualenv/public_html/fireploy/backend/3.11/bin/python manage.py run_deployments --limit 1
+```
+
+Schedule that command in cPanel Cron Jobs for automatic processing. Existing pending rows are picked up using their saved snapshots. Direct workspace builds on a shared cPanel account require operator trust. Untrusted tenant projects require an isolated execution and hosting environment.
 
 ### Django application database
 

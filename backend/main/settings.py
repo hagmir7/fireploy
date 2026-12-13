@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -23,6 +24,13 @@ MAX_DOMAINS_PER_USER = 5
 USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
 PLATFORM_DOMAIN = os.environ.get("PLATFORM_DOMAIN", "").strip().lower()
 WORKSPACE_MAX_MB = 500                # per user
+
+try:
+    DEPLOY_TRUSTED_SOURCES = json.loads(os.environ.get("DEPLOY_TRUSTED_SOURCES", "").strip() or "{}")
+except ValueError as error:
+    raise ImproperlyConfigured("DEPLOY_TRUSTED_SOURCES must be a JSON object.") from error
+if not isinstance(DEPLOY_TRUSTED_SOURCES, dict):
+    raise ImproperlyConfigured("DEPLOY_TRUSTED_SOURCES must be a JSON object.")
 
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "")

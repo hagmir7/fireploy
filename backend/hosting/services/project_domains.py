@@ -22,13 +22,16 @@ def platform_domain():
     return ""
 
 
-def default_domain_docroot(project):
-    if getattr(project.template, "deploy_config", None) is None:
+def default_domain_docroot(project, public_root=None):
+    if public_root is None and getattr(project.template, "deploy_config", None) is None:
         raise CPanelValidationError("The project needs a template with a deployment configuration.")
     try:
-        path = normalize_docroot(str(PurePosixPath(project.workspace_rel) / project.public_root))
+        relative = project.public_root if public_root is None else PurePosixPath(public_root)
     except ValidationError as error:
         raise CPanelValidationError("The template document root must stay inside the project.") from error
+    if relative.is_absolute() or ".." in relative.parts:
+        raise CPanelValidationError("The template document root must stay inside the project.")
+    path = normalize_docroot(str(PurePosixPath(project.workspace_rel) / relative))
     if len(path) > 255:
         raise CPanelValidationError("The template document root is too long.")
     return path
@@ -70,14 +73,14 @@ def _public_directory_exists(client, project, desired_root):
 
 
 @transaction.atomic
-def configure_default_domain(pk):
+def configure_default_domain(pk, *, public_root=None):
     domain = Domain.objects.select_for_update().get(pk=pk)
     project = domain.project
     if project is None:
         return
     label, _, root = domain.name.partition(".")
     try:
-        desired_root = default_domain_docroot(project)
+        desired_root = default_domain_docroot(project, public_root)
         if domain.status == Domain.Status.ACTIVE and domain.docroot == desired_root:
             return
         if root != platform_domain():

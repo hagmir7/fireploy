@@ -59,7 +59,7 @@ Last updated: 2026-12-13.
 
 - Fireploy.com is a **free hosting platform**. Prioritize its frontend product experience: static HTML/CSS/JavaScript sites, Node.js apps (including React, Next.js and Vue.js), Laravel/WordPress backends, and MySQL/PostgreSQL databases.
 - The public homepage is the hosting product landing page, not the Django starter/API demo. Keep marketing copy, metadata, navigation and auth branding consistent in every language; do not invent uptime, customer counts, resource quotas or unsupported features.
-- The authenticated dashboard lets users create server-backed projects from templates and keeps device-local drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. Staff manage the platform catalog and shared cPanel domains, subdomains, DNS records and MySQL databases. The backend records pending deployment requests. App deployment execution and per-user domain management are unfinished.
+- The authenticated dashboard lets users create server-backed projects from templates and keeps device-local drafts isolated by user ID. Verified accounts receive a cPanel workspace directory keyed by Django user ID. Staff manage the platform catalog and shared cPanel domains, subdomains, DNS records and MySQL databases. A scheduled worker can deploy approved sources. Isolated tenant execution and per-user domain management are unfinished.
 - Service definitions live in `frontend/lib/hosting.mjs`; the shared service icon and project composer are in `frontend/components/`. Do not store passwords, tokens or database credentials in draft/browser storage.
 
 - `backend/`: Django project `main`, app `hosting`, SQLite by default or an existing MySQL database via backend environment settings. The local Python virtual environment is at `backend/venv/`.
@@ -198,7 +198,7 @@ This section describes the accumulated implementation, independently of the roll
 | Project identifiers | `backend/hosting/models.py`, `backend/hosting/views.py`, `backend/hosting/migrations/0003_project_uuid.py`, `frontend/lib/workspace-routes.mjs` | Each project has a unique immutable UUID in API responses. Owner/staff detail routes and actions accept UUIDs and existing numeric IDs. Keep the numeric primary key for relationships and workspace slugs for filesystem paths. Apply migrations before releasing the UUID frontend. |
 | GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. With `GIT_WORKSPACE_CHECKOUTS=True`, the Git checkout is the project folder itself at `<workspace>/<user-id>/<project-slug>/`. The next sync can relocate a private checkout into an empty folder or flatten a sole checkout from the previous nested layout. Keep workspace sources inaccessible over HTTP and keep sync separate from publishing. |
 | Default project domains | `backend/hosting/services/project_domains.py`, `backend/hosting/views.py`, project wizard and overview | `GET /api/projects/domain-options/` supplies the cPanel-hosted suffix. Project creation optionally reserves a unique `default_subdomain` and appends the template's relative document root to the project folder for cPanel. Keep the Git checkout in the project directory. A nested document root must exist as a directory before provisioning. The owner/staff retry action reconciles an existing mapping only with its recorded cPanel root and verifies the final provider root. DNS, TLS and publishing are separate. |
-| Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
+| Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx`, `backend/hosting/deploy.py` | The wizard chooses a template, source and name. The API queues a frozen template snapshot. Deployment records poll from three to ten seconds while pending or running. The scheduled `run_deployments` worker executes approved project sources using the snapshot and records progress as plain text. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
 | Account and branding | `frontend/components/account-menu.jsx`, `brand-link.jsx`, `navigation.jsx` | One rounded avatar dropdown for read-only account settings/security link, language modal and CSRF-protected logout. Keep public-page language controls and localized home links. |
@@ -227,7 +227,7 @@ Hosting API reference (all routes below require staff sessions; mutations requir
 - DNS writable types are A, AAAA, CNAME, MX, TXT, SRV, CAA and NS. TTL accepts 1..2147483647 seconds; the service/API defaults to 14400 and the dashboard new-record form starts at 300. Existing-record TTLs are preserved unless edited.
 - Keep duplicate/CNAME checks, immutable SOA protection, stale-record/TTL detection and serial-pinned bulk writes. Removing apex NS requires explicit API `force=true`; the dashboard does not offer that deletion. Re-read after writes; line indexes are not stable identifiers.
 - Dashboard DNS forms use a wider desktop dialog, shrinkable form/fieldset/grid sizing, a wrapping fixed-size monospace TXT editor and a separate TTL section. Long TXT/DKIM previews are visually clamped in tables, but submissions preserve the complete value and original snapshot.
-- MySQL connection details remain in component memory, masked by default, until the credential dialog closes or the screen unmounts. Creation responses are private/no-store. Database deletion, standalone user administration, per-customer resource ownership and application deployment are not implemented in the dashboard.
+- MySQL connection details remain in component memory, masked by default, until the credential dialog closes or the screen unmounts. Creation responses are private/no-store. Database deletion, standalone database-user administration and per-customer ownership of shared cPanel resources are unfinished.
 - Advanced DNS bulk/upsert/SPF/DMARC operations are API features; dashboard forms expose ordinary record CRUD/filter/export. Account settings does not implement profile/email mutations; its password action uses the existing localized reset flow.
 
 ## Authentication and security
@@ -334,6 +334,7 @@ POST    /api/auth/browser/v1/auth/provider/signup
 - Git source sync reports distinct errors for missing workspace protection, missing workspace configuration, an invalid state path, write permissions, different filesystems and failure to start Git. Filesystem failures during relocation preserve the last synced revision when the existing checkout remains available.
 - Initial checkout placement accepts an empty cPanel `cgi-bin` directory as the sole existing entry and preserves it. Occupied destinations produce a separate error. Pulls allow unrelated untracked files and use Git's no-overwrite-ignore option to protect ignored local files.
 - `PLATFORM_DOMAIN` opts into default project subdomains and must be present on the configured cPanel account. Use a distinct registered domain from the dashboard and API for user-controlled sites.
+- `DEPLOY_TRUSTED_SOURCES` is a worker-only JSON mapping from project UUID to an approved Git commit or ZIP SHA-256. Run the scheduled worker only for sources, working files and templates trusted to execute on the hosting account. Keep the worker disabled for untrusted sources until tenant execution and runtime are isolated.
 - Django database keys are `DB_ENGINE` (`sqlite` or `mysql`), `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT` and optional `MYSQL_SSL_CA`. Keep application database credentials separate from cPanel settings.
 - Frontend keys: `NEXT_PUBLIC_API_URL`, server-only `DJANGO_API_ORIGIN`, `NEXT_PUBLIC_OWNED_DOMAINS` and demo-only `NEXT_PUBLIC_WORKSPACE_DEMO`. The demo command generates its MSW worker and keeps build output in `.next-demo/`. Refer to `frontend/.env.example` and `README.md`.
 - Add new configuration keys to the matching example file and document them. Keep secrets out of source, logs, screenshots, and the source bundle.
@@ -381,6 +382,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Deployment queue worker, template steps, cPanel setup, tests, snapshot | Added a scheduled worker for approved Git and ZIP sources using frozen template configurations. Added workspace checks, command output and final deployment status. | Django checks and all 68 tests passed. Worker tests verified snapshot ordering, ZIP publication, Git revision approval and preservation of an existing .env. No migration was needed. Verified the cPanel backend and Python paths read-only. |
 | 2026-12-13 | Django static settings, cPanel admin, deployment guides, snapshot | Configure the static collection root and restore production admin assets. | Django check and all 66 tests passed. Collected and published the matching Django 5.2.20 admin assets on cPanel. Verified all seven stylesheet and script requests from the live admin sign-in page returned HTTP 200 and matched the collected files. |
 | 2026-12-13 | Template document roots, cPanel mapping, Laravel guide, snapshot | Use the template's relative public directory for default subdomains and reconcile existing mappings. Document Laravel environment, Composer, and key setup. | Verified the live laragon.wecima.blog document root ends in /public. All 66 Django tests, lint, typecheck, frontend unit tests and the Git browser scenario passed. No migration was needed. |
 | 2026-12-13 | Git checkout placement, conflict feedback, guide, snapshot | Allow cPanel's empty `cgi-bin` directory during clone and relocation, and allow non-overlapping untracked files during pull. | Confirmed the empty `cgi-bin` was the sole entry in the affected cPanel project. Django system checks and all 66 tests passed, including checkout placement and ignored-file collision protection. Frontend lint and unit tests passed. |
@@ -390,7 +392,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Default project domains, wizard demo, guides, snapshot | Map new default project domains directly to their project directory and document the public-root layout. | Django system checks and all 64 tests passed. Frontend lint and the project browser check passed. The browser confirmed the hosting and domain paths match. |
 | 2026-12-13 | Project domain API, cPanel mapping, project wizard, guides, snapshot | Added optional default subdomain selection with a published document root and retry for incomplete provider setup. | Django checks and all 64 tests passed, with targeted coverage for cPanel mapping, conflicting roots and owner-scoped retry. No migration was needed. Frontend lint, typecheck, unit tests, both project browser scenarios and the cPanel build passed. |
 | 2026-12-13 | Git storage, environment example, guides, snapshot | Support protected Git checkouts under each project’s workspace and move existing checkouts there at their next sync. | Django checks and all 63 tests passed. The Git fixture verified relocation with local edits, fast-forward pull, fresh workspace cloning, and symlink rejection. |
-| 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -705,7 +706,7 @@ FILE: BACKEND_GAPS.md
 
 | Area | Current Django behavior | Frontend behavior |
 | --- | --- | --- |
-| Deployment execution | `POST /api/deployments/` saves a pending record and its settings snapshot. The API has no active background worker to run it or update its logs. | The frontend queues the record and polls. The MSW demo simulates execution and provides sample logs. |
+| Deployment execution | `POST /api/deployments/` queues a frozen template configuration. The `run_deployments` worker must be scheduled with `DEPLOY_TRUSTED_SOURCES` configured. It runs approved Git or ZIP project sources and updates the record. Untrusted project execution and per-tenant runtime isolation remain unfinished. | The frontend queues the record and polls real deployment logs. The demo simulates execution. |
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
@@ -803,7 +804,7 @@ composer.lock
 public/index.php
 ```
 
-From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. The current Fireploy dashboard queues deployments, so run these commands in the project's hosting environment until an isolated deployment worker is available.
+From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. A configured deployment worker can run these commands as template steps. On an account without a worker, run them in the project's hosting environment.
 
 ```bash
 if [ ! -e .env ]; then
@@ -816,6 +817,21 @@ fi
 ```
 
 Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
+
+### Deployment worker
+
+**Deploy now** queues a job with a frozen copy of the template configuration. The worker verifies the source, checks required files and the configured runtime, runs install, build and post-deploy commands in Bash in order, then checks the document root and entry point. Where configured, it applies the default domain root and checks its health URL. The deployment log records progress and failures.
+
+Use this worker only for repositories, writable workspaces and staff-authored template commands you trust to run as the hosting account. In the worker environment, set `DEPLOY_TRUSTED_SOURCES` to a JSON object mapping each approved project UUID to the exact Git commit from `git rev-parse HEAD` or the uploaded ZIP's SHA-256 digest. Update the approval after reviewing a new revision. Git projects must already be cloned into their project workspace. For deployed ZIP projects the worker preserves `.env`, `cgi-bin` and the configured writable paths, and keeps the previous directory in private deployment storage. Apply cPanel project-root HTTP protection before running the worker.
+
+Run a pass from the deployed backend with its Python environment and the project's PHP, Composer or Node tools on `PATH`:
+
+```bash
+cd /home/sc4agha6919/public_html/fireploy/backend
+/home/sc4agha6919/virtualenv/public_html/fireploy/backend/3.11/bin/python manage.py run_deployments --limit 1
+```
+
+Schedule that command in cPanel Cron Jobs for automatic processing. Existing pending rows are picked up using their saved snapshots. Direct workspace builds on a shared cPanel account require operator trust. Untrusted tenant projects require an isolated execution and hosting environment.
 
 ### Django application database
 
@@ -1445,6 +1461,10 @@ document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
 Keep private source and secrets out of public access. The project overview can
 retry setup or apply a changed template root. See README.md for Laravel
 template fields, Composer installation, and first-time environment setup.
+The run_deployments management command processes pending jobs using each
+deployment's saved template configuration. Set DEPLOY_TRUSTED_SOURCES in the
+worker environment to approve specific Git commits or ZIP digests, and schedule
+the worker on the hosting account. See README.md for the cPanel command.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -1597,6 +1617,9 @@ GIT_SOURCE_ROOT=
 GIT_WORKSPACE_CHECKOUTS=False
 # On cPanel, set True only after the host blocks access to the raw checkout.
 GIT_PROJECT_ROOT_HTTP_PROTECTED=False
+# Worker-only approvals. Map trusted project UUIDs to Git commit hashes or
+# uploaded ZIP SHA-256 digests. Keep empty on instances without a worker.
+DEPLOY_TRUSTED_SOURCES={}
 ```
 
 FILE: backend/hosting/__init__.py
@@ -1713,164 +1736,291 @@ def profile(request):
 
 FILE: backend/hosting/deploy.py
 ```python
+"""Run operator-approved deployment jobs outside the web process."""
+
+import hashlib
 import logging
 import os
-import shlex
+import re
+import shutil
+import signal
 import subprocess
 import tempfile
 import zipfile
-from datetime import timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
+import requests
 from django.conf import settings
-from django.utils import timezone
+from filelock import FileLock, Timeout
 
-from . import workspace
-from .domain_config import render_htaccess, write_htaccess
-from .models import Deployment, DomainConfig, Project
+from .models import Deployment, Domain, Project
+from .services.git_source import GitSyncError, _git, private_source_root
+from .services.project_domains import configure_default_domain, platform_domain
+from .services.workspace import CPANEL_HOME, SLUG_RE, WORKSPACE_ROOT
 
 logger = logging.getLogger(__name__)
 
 STEP_TIMEOUT = 600
 MAX_LOG_CHARS = 200_000
-STALE_AFTER = timedelta(hours=1)  # a "running" deployment older than this is considered dead
+SAFE_ENV_KEYS = ("PATH", "SYSTEMROOT", "LANG", "LC_ALL")
+COMMAND_GROUPS = ("install_commands", "build_commands", "post_deploy_commands")
 
-# Only these variables reach tenant-controlled commands (never the Django secrets).
-SAFE_ENV_KEYS = (
-    "PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
-)
 
 class DeployError(Exception):
     pass
 
 
-def _clean_env(extra=None) -> dict:
-    env = {k: os.environ[k] for k in SAFE_ENV_KEYS if k in os.environ}
-    env.update(extra or {})
-    return env
-
-
 def _log(deployment, text):
-    logs = deployment.logs + text.rstrip() + "\n"
-    if len(logs) > MAX_LOG_CHARS:  # keep the tail: the final error is what matters
-        logs = "[earlier log truncated]\n" + logs[-MAX_LOG_CHARS:]
-    deployment.logs = logs
+    deployment.logs = (deployment.logs + text.rstrip() + "\n")[-MAX_LOG_CHARS:]
     deployment.save(update_fields=["logs"])
 
 
-def _run(deployment, args, cwd, env):
-    _log(deployment, f"$ {' '.join(args)}")
-    try:
-        proc = subprocess.run(  # no shell: commands cannot chain or inject
-            args, cwd=cwd, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT
-        )
-    except subprocess.TimeoutExpired:
-        raise DeployError(f"Timed out: {' '.join(args)}")
-    except FileNotFoundError:
-        raise DeployError(f"Command not found: {args[0]}")
-    _log(deployment, (proc.stdout + proc.stderr)[-20_000:])
-    if proc.returncode != 0:
-        raise DeployError(f"Command failed ({proc.returncode}): {' '.join(args)}")
-    return proc
+def _run(deployment, args, cwd, env, label):
+    _log(deployment, f"Running {label}")
+    with tempfile.TemporaryFile() as output:
+        with subprocess.Popen(
+            args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+        ) as process:
+            try:
+                code = process.wait(timeout=STEP_TIMEOUT)
+            except subprocess.TimeoutExpired as exc:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise DeployError(f"Timed out during {label}.") from exc
+            finally:
+                output.seek(max(0, output.tell() - 20_000))
+                result = output.read().decode(errors="replace").strip()
+                if result:
+                    _log(deployment, result)
+    if code != 0:
+        raise DeployError(f"{label} exited with status {code}.")
+    return result
 
 
-def fetch_source(deployment, dest: Path) -> str:
-    project = deployment.project
-    if project.source_type == "git":
-        env = _clean_env({"GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"})
-        _run(
-            deployment,
-            ["git", "clone", "--depth", "1", "--branch", project.git_branch,
-             "--", project.git_url, str(dest)],
-            cwd=None, env=env,
-        )
-        sha = _run(deployment, ["git", "rev-parse", "HEAD"], cwd=dest, env=env)
-        return sha.stdout.strip()
-
-    dest.mkdir(parents=True)
-    limit = settings.WORKSPACE_MAX_MB * 1024 * 1024
-    with zipfile.ZipFile(project.source_archive.path) as zf:
-        if sum(i.file_size for i in zf.infolist()) > limit:
-            raise DeployError("Archive is too large once extracted.")
-        zf.extractall(dest)  # paths were checked at upload time
-
-    entries = list(dest.iterdir())
-    if len(entries) == 1 and entries[0].is_dir():  # unwrap single top folder
-        inner = entries[0].rename(dest.parent / "_unwrapped")
-        for item in inner.iterdir():
-            item.rename(dest / item.name)
-        inner.rmdir()
-    return ""
+def _workspace(project):
+    if not SLUG_RE.fullmatch(project.slug):
+        raise DeployError("The project workspace identifier is invalid.")
+    if Path.home().resolve() == Path(CPANEL_HOME).resolve():
+        if not settings.GIT_PROJECT_ROOT_HTTP_PROTECTED:
+            raise DeployError("Confirm cPanel HTTP protection for the project workspace before deploying.")
+        root = Path(WORKSPACE_ROOT).resolve()
+    elif settings.LOCAL_WORKSPACE_ROOT:
+        root = Path(settings.LOCAL_WORKSPACE_ROOT).expanduser().resolve()
+    else:
+        raise DeployError("Configure a local deployment workspace on the worker.")
+    path = root / str(project.owner_id) / project.slug
+    if path.resolve() != path or not path.is_dir():
+        raise DeployError("The provisioned project directory is missing or is a symbolic link.")
+    return path
 
 
-def run_deployment(deployment: Deployment):
+def _relative(value):
+    if not isinstance(value, str) or "\\" in value or ":" in value:
+        raise DeployError("The deployment contains an invalid relative path.")
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+        raise DeployError("The deployment contains an invalid relative path.")
+    return path
+
+
+def _inside(root, relative):
+    path = root.joinpath(*relative.parts)
+    if not path.resolve().is_relative_to(root):
+        raise DeployError(f"{relative} points outside the checkout.")
+    return path
+
+
+def _git_revision(root, approved):
+    metadata = root / ".git"
+    if not metadata.is_dir() or metadata.is_symlink():
+        raise DeployError("Clone the repository into the project workspace before deploying.")
+    if _git("rev-parse", "HEAD", cwd=root) != approved:
+        raise DeployError("The workspace Git revision differs from the approved deployment source.")
+    if _git("status", "--porcelain", "--untracked-files=no", cwd=root):
+        raise DeployError("The Git workspace contains edits to tracked files.")
+    return approved
+
+
+def _extract_zip(project, root, approved):
+    if not project.source_archive:
+        raise DeployError("The project has no source archive.")
+    with project.source_archive.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != approved:
+            raise DeployError("The source archive differs from the approved deployment source.")
+        source.seek(0)
+        with zipfile.ZipFile(source) as archive:
+            entries = archive.infolist()
+            if sum(entry.file_size for entry in entries) > settings.WORKSPACE_MAX_MB * 1024 * 1024:
+                raise DeployError("Archive is too large once extracted.")
+            for entry in entries:
+                _relative(entry.filename)
+            archive.extractall(root)
+    children = list(root.iterdir())
+    if len(children) == 1 and children[0].is_dir():
+        wrapped = children[0].rename(root.parent / "unwrapped")
+        for item in wrapped.iterdir():
+            item.rename(root / item.name)
+
+
+def _run_steps(deployment, root, scratch):
     cfg = deployment.config_snapshot
-    project = deployment.project
+    public_root = _relative(cfg.get("document_root") or ".")
+    entry_point = _relative(cfg["entry_point"]) if cfg.get("entry_point") else None
+    missing = [path for path in cfg.get("required_files", []) if not _inside(root, _relative(path)).is_file()]
+    if missing:
+        raise DeployError(f"Missing required files: {', '.join(missing)}")
 
-    busy = (
-        Deployment.objects.filter(
-            project=project,
-            status=Deployment.Status.RUNNING,
-            date__gte=timezone.now() - STALE_AFTER,
-        )
-        .exclude(pk=deployment.pk)
-        .exists()
-    )
-    if busy:
-        _log(deployment, "ERROR: another deployment of this project is still running.")
-        deployment.status = Deployment.Status.FAILED
-        deployment.save(update_fields=["status"])
-        return
+    env = {key: os.environ[key] for key in SAFE_ENV_KEYS if key in os.environ}
+    env.update(cfg.get("env_defaults") or {})
+    env.update(HOME=str(scratch), TMPDIR=str(scratch))
+    runtime = cfg.get("runtime_version")
+    if runtime:
+        technology = deployment.project.technology.name.casefold()
+        if any(name in technology for name in ("php", "laravel", "wordpress")):
+            args = ["php", "-r", "echo PHP_VERSION;"]
+        elif any(name in technology for name in ("node", "javascript", "react", "vue", "next")):
+            args = ["node", "--version"]
+        elif any(name in technology for name in ("python", "django", "flask")):
+            args = ["python3", "--version"]
+        else:
+            raise DeployError("The worker cannot verify the configured runtime for this technology.")
+        installed = _run(deployment, args, root, env, "runtime version check")
+        if not re.search(rf"(?<![0-9.])v?{re.escape(runtime)}(?:\.|$)", installed):
+            raise DeployError(f"The worker does not have the template's required runtime {runtime}.")
 
-    deployment.status = Deployment.Status.RUNNING
-    deployment.save(update_fields=["status"])
+    for group in COMMAND_GROUPS:
+        commands = cfg.get(group, [])
+        for index, command in enumerate(commands, 1):
+            label = f"{group.removesuffix('_commands').replace('_', ' ')} step {index}/{len(commands)}"
+            _run(deployment, ["bash", "-e", "-o", "pipefail", "-c", command], root, env, label)
+
+    if not _inside(root, public_root).is_dir():
+        raise DeployError(f"Document root does not exist: {public_root}")
+    if entry_point and not _inside(root, entry_point).is_file():
+        raise DeployError(f"Entry point does not exist: {entry_point}")
+
+
+def _preserve_zip_data(root, staged, paths):
+    for name in paths:
+        relative = _relative(name)
+        if not relative.parts:
+            raise DeployError("A writable path must identify a file or directory below the workspace.")
+        existing = _inside(root, relative)
+        if existing.exists():
+            target = _inside(staged, relative)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if existing.is_dir():
+                shutil.copytree(existing, target, dirs_exist_ok=True, symlinks=True)
+            else:
+                shutil.copy2(existing, target)
+
+
+def _publish_zip(deployment, root, staged, backup):
+    prior_release = deployment.project.deployments.filter(
+        status=Deployment.Status.SUCCESS,
+    ).exclude(pk=deployment.pk).exists()
+    if (root / ".git").exists() or (not prior_release and any(item.name != "cgi-bin" for item in root.iterdir())):
+        raise DeployError("The destination contains an existing checkout or unmanaged project files.")
+    root.rename(backup)
     try:
-        if not getattr(settings, "LOCAL_WORKSPACE_ROOT", ""):
-            raise DeployError("Publishing is not configured on this server.")
+        staged.rename(root)
+    except OSError:
+        backup.rename(root)
+        raise
+    _log(deployment, f"Published to {deployment.project.workspace_rel}. Previous files saved by the worker.")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "src"
-            deployment.source_ref = fetch_source(deployment, src)
 
-            missing = [f for f in cfg.get("required_files", []) if not (src / f).exists()]
-            if missing:
-                raise DeployError(f"Missing required files: {', '.join(missing)}")
+def _health_check(deployment):
+    path = deployment.config_snapshot.get("health_check_path")
+    if not path:
+        return
+    parsed = urlsplit(path)
+    domain = deployment.project.domain
+    suffix = platform_domain()
+    if (
+        not path.startswith("/") or path.startswith("//") or parsed.netloc or parsed.scheme or parsed.fragment
+        or not suffix or not domain.endswith(f".{suffix}")
+        or not re.fullmatch(r"[a-z0-9-]+", domain.removesuffix(f".{suffix}"))
+    ):
+        raise DeployError("The health check needs a local path and a configured default project domain.")
+    with requests.get(f"https://{domain}{path}", timeout=10, allow_redirects=False, stream=True) as response:
+        if not 200 <= response.status_code < 300:
+            raise DeployError(f"Health check returned HTTP {response.status_code}.")
+    _log(deployment, "Health check passed.")
 
-            env = _clean_env(cfg.get("env_defaults"))
-            for step in ("install_commands", "build_commands", "post_deploy_commands"):
-                for command in cfg.get(step, []):
-                    _run(deployment, shlex.split(command), cwd=src, env=env)
 
-            workspace.reject_symlinks(src)
-            workspace.publish(
-                src, project, preserve=[".env", *cfg.get("writable_paths", [])]
-            )
-            _log(deployment, f"Published to {project.workspace_rel}")
+def _execute(deployment, state_root):
+    project = deployment.project
+    approved = settings.DEPLOY_TRUSTED_SOURCES.get(str(project.uuid), "")
+    length = 40 if project.source_type == Project.Source.GIT else 64
+    if not isinstance(approved, str) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", approved):
+        raise DeployError("No approved source revision is configured for this project on the deployment worker.")
 
-            domain = project.domains.first()
-            if domain:
-                served = project.served_path
-                if served.is_dir():
-                    domain_cfg, _ = DomainConfig.objects.get_or_create(domain=domain)
-                    write_htaccess(served, render_htaccess(domain, domain_cfg))
-                else:
-                    _log(deployment, "Served folder not found; domain settings skipped.")
+    root = _workspace(project)
+    with tempfile.TemporaryDirectory(prefix="deployment-", dir=state_root) as directory:
+        scratch = Path(directory)
+        if project.source_type == Project.Source.GIT:
+            deployment.source_ref = _git_revision(root, approved)
+            deployment.save(update_fields=["source_ref"])
+            _run_steps(deployment, root, scratch)
+            _log(deployment, f"Deployment commands completed in {project.workspace_rel}.")
+        else:
+            staged = scratch / "source"
+            staged.mkdir()
+            _extract_zip(project, staged, approved)
+            _preserve_zip_data(root, staged, [".env", "cgi-bin", *deployment.config_snapshot.get("writable_paths", [])])
+            deployment.source_ref = approved
+            deployment.save(update_fields=["source_ref"])
+            _run_steps(deployment, staged, scratch)
+            _publish_zip(deployment, root, staged, state_root / f"deployment-{deployment.pk}-previous")
+    if project.domain:
+        domain = project.domains.filter(name=project.domain, kind=Domain.Kind.SUBDOMAIN, parent__isnull=True).first()
+        if domain:
+            configure_default_domain(domain.pk, public_root=deployment.config_snapshot.get("document_root") or ".")
+            domain.refresh_from_db(fields=["status"])
+            if domain.status != Domain.Status.ACTIVE:
+                raise DeployError("The build completed, but cPanel could not apply the template document root. Check the default domain in the project overview.")
+            _log(deployment, "Verified the default domain document root.")
+    _health_check(deployment)
 
-        deployment.status = Deployment.Status.SUCCESS
-        project.status = Project.Status.ACTIVE
-        project.save(update_fields=["status"])
-    except (DeployError, workspace.WorkspaceError) as exc:
-        _log(deployment, f"ERROR: {exc}")
-        deployment.status = Deployment.Status.FAILED
-    except (OSError, zipfile.BadZipFile):
-        logger.exception("Deployment %s: filesystem error", deployment.pk)
-        _log(deployment, "ERROR: filesystem error while deploying.")
-        deployment.status = Deployment.Status.FAILED
-    except Exception:
-        logger.exception("Deployment %s crashed", deployment.pk)
-        _log(deployment, "ERROR: unexpected internal error.")
-        deployment.status = Deployment.Status.FAILED
-    deployment.save()
+
+def run_deployment(deployment):
+    project = deployment.project
+    if not SLUG_RE.fullmatch(project.slug):
+        return False
+    lock_root = private_source_root() / str(project.owner_id) / project.slug
+    lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        with FileLock(lock_root / "sync.lock", timeout=0):
+            deployment.refresh_from_db(fields=["status", "logs", "source_ref"])
+            if deployment.status == Deployment.Status.RUNNING:
+                _log(deployment, "The previous worker stopped. Queue a new deployment to retry.")
+                deployment.status = Deployment.Status.FAILED
+                deployment.save(update_fields=["status"])
+                return True
+            if deployment.status != Deployment.Status.PENDING:
+                return False
+            deployment.status = Deployment.Status.RUNNING
+            deployment.save(update_fields=["status"])
+            _log(deployment, "Deployment worker started.")
+            try:
+                _execute(deployment, lock_root)
+            except (DeployError, GitSyncError, OSError, ValueError, zipfile.BadZipFile, requests.RequestException) as error:
+                _log(deployment, f"ERROR: {error}")
+                deployment.status = Deployment.Status.FAILED
+            except Exception:
+                logger.exception("Deployment %s crashed", deployment.pk)
+                _log(deployment, "ERROR: unexpected deployment failure.")
+                deployment.status = Deployment.Status.FAILED
+            else:
+                deployment.status = Deployment.Status.SUCCESS
+                Project.objects.filter(pk=project.pk).update(status=Project.Status.ACTIVE)
+            deployment.save(update_fields=["status"])
+            return True
+    except Timeout:
+        return False
 ```
 
 FILE: backend/hosting/exceptions.py
@@ -1936,6 +2086,39 @@ class Command(BaseCommand):
             raise CommandError("Configure cPanel credentials or LOCAL_WORKSPACE_ROOT.")
         for location in locations:
             self.stdout.write(self.style.SUCCESS(f"Workspace ready at {location}"))
+```
+
+FILE: backend/hosting/management/commands/run_deployments.py
+```python
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from ...deploy import run_deployment
+from ...models import Deployment
+
+
+class Command(BaseCommand):
+    help = "Process queued deployments on a worker for operator-approved project sources."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--limit", type=int, default=10, help="Maximum number of jobs to process.")
+
+    def handle(self, *args, **options):
+        limit = options["limit"]
+        if limit < 1:
+            raise CommandError("--limit must be at least one.")
+        if not settings.DEPLOY_TRUSTED_SOURCES:
+            raise CommandError("Configure DEPLOY_TRUSTED_SOURCES in the deployment worker environment.")
+        jobs = Deployment.objects.filter(
+            status__in=[Deployment.Status.PENDING, Deployment.Status.RUNNING],
+        ).select_related("project", "project__technology").order_by("date", "pk")
+        processed = 0
+        for deployment in jobs.iterator():
+            if run_deployment(deployment):
+                processed += 1
+                if processed == limit:
+                    break
+        self.stdout.write(f"Processed {processed} deployment(s).")
 ```
 
 FILE: backend/hosting/management/commands/seed_demo.py
@@ -3765,13 +3948,16 @@ def platform_domain():
     return ""
 
 
-def default_domain_docroot(project):
-    if getattr(project.template, "deploy_config", None) is None:
+def default_domain_docroot(project, public_root=None):
+    if public_root is None and getattr(project.template, "deploy_config", None) is None:
         raise CPanelValidationError("The project needs a template with a deployment configuration.")
     try:
-        path = normalize_docroot(str(PurePosixPath(project.workspace_rel) / project.public_root))
+        relative = project.public_root if public_root is None else PurePosixPath(public_root)
     except ValidationError as error:
         raise CPanelValidationError("The template document root must stay inside the project.") from error
+    if relative.is_absolute() or ".." in relative.parts:
+        raise CPanelValidationError("The template document root must stay inside the project.")
+    path = normalize_docroot(str(PurePosixPath(project.workspace_rel) / relative))
     if len(path) > 255:
         raise CPanelValidationError("The template document root is too long.")
     return path
@@ -3813,14 +3999,14 @@ def _public_directory_exists(client, project, desired_root):
 
 
 @transaction.atomic
-def configure_default_domain(pk):
+def configure_default_domain(pk, *, public_root=None):
     domain = Domain.objects.select_for_update().get(pk=pk)
     project = domain.project
     if project is None:
         return
     label, _, root = domain.name.partition(".")
     try:
-        desired_root = default_domain_docroot(project)
+        desired_root = default_domain_docroot(project, public_root)
         if domain.status == Domain.Status.ACTIVE and domain.docroot == desired_root:
             return
         if root != platform_domain():
@@ -5242,6 +5428,116 @@ class AuthenticationTests(TestCase):
         self.assertFalse(SocialAccount.objects.filter(user=user).exists())
 ```
 
+FILE: backend/hosting/test_deployments.py
+```python
+import hashlib
+import io
+import shutil
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import skipUnless
+from zipfile import ZipFile
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from .models import DeployConfig, Deployment, Project, Technology, Template, TemplateCategory
+
+
+@skipUnless(shutil.which("bash"), "Deployment worker requires Bash")
+class DeploymentWorkerTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        settings = self.settings(
+            LOCAL_WORKSPACE_ROOT=str(root / "workspaces"), GIT_SOURCE_ROOT=root / "worker", MEDIA_ROOT=root / "uploads",
+        )
+        settings.enable()
+        self.addCleanup(settings.disable)
+        self.user = get_user_model().objects.create_user(username="deployment-member")
+        self.client = APIClient()
+        self.client.force_login(self.user)
+        technology = Technology.objects.create(name="PHP")
+        template = Template.objects.create(
+            name="PHP example", technology=technology, category=TemplateCategory.objects.create(name="Web"),
+        )
+        self.config = DeployConfig.objects.create(
+            template=template, document_root="public", required_files=["public/index.php"],
+            entry_point="public/index.php", env_defaults={"DEPLOY_LABEL": "template"},
+            install_commands=['[ -f .env ] || printf "%s\n" "APP_KEY=fixture" > .env'],
+            build_commands=['printf "%s\n" "$DEPLOY_LABEL" > public/build.txt'],
+            post_deploy_commands=['cat public/build.txt'],
+        )
+        self.project = Project.objects.create(owner=self.user, technology=technology, template=template, name="Website")
+        self.project.workspace_path.mkdir(parents=True)
+
+    def queue(self):
+        response = self.client.post("/api/deployments/", {"project": self.project.pk}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        return Deployment.objects.get(pk=response.json()["id"])
+
+    def run_worker(self, revision):
+        with self.settings(DEPLOY_TRUSTED_SOURCES={str(self.project.uuid): revision}):
+            call_command("run_deployments", stdout=io.StringIO())
+
+    def test_zip_worker_uses_frozen_commands_and_publishes_output(self):
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as files:
+            files.writestr("site/public/index.php", "<?php echo 'test';")
+        contents = archive.getvalue()
+        self.project.source_archive.save("site.zip", SimpleUploadedFile("site.zip", contents))
+        cgi_bin = self.project.workspace_path / "cgi-bin"
+        cgi_bin.mkdir()
+        deployment = self.queue()
+        self.config.build_commands = ["exit 7"]
+        self.config.save(update_fields=["build_commands"])
+
+        self.run_worker(hashlib.sha256(contents).hexdigest())
+        deployment.refresh_from_db()
+        self.assertEqual(deployment.status, Deployment.Status.SUCCESS, deployment.logs)
+        self.assertIn("install step 1/1", deployment.logs)
+        self.assertIn("build step 1/1", deployment.logs)
+        self.assertIn("post deploy step 1/1", deployment.logs)
+        self.assertEqual((self.project.workspace_path / "public/build.txt").read_text(), "template\n")
+        self.assertEqual((self.project.workspace_path / ".env").read_text(), "APP_KEY=fixture\n")
+        self.assertTrue(cgi_bin.is_dir())
+
+    @skipUnless(shutil.which("git"), "Requires Git")
+    def test_git_worker_checks_approved_revision_and_preserves_existing_env(self):
+        root = self.project.workspace_path
+        (root / "public").mkdir()
+        (root / "public" / "index.php").write_text("<?php echo 'test';")
+        (root / ".env").write_text("APP_KEY=existing\n")
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, text=True).stdout.strip()
+
+        git("init", "-b", "main")
+        git("add", "public/index.php")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial")
+        self.project.source_type = Project.Source.GIT
+        self.project.save(update_fields=["source_type"])
+
+        rejected = self.queue()
+        self.run_worker("a" * 40)
+        rejected.refresh_from_db()
+        self.assertEqual(rejected.status, Deployment.Status.FAILED)
+        self.assertIn("differs from the approved", rejected.logs)
+        self.assertFalse((root / "public" / "build.txt").exists())
+
+        deployment = self.queue()
+        self.run_worker(git("rev-parse", "HEAD"))
+        deployment.refresh_from_db()
+        self.assertEqual(deployment.status, Deployment.Status.SUCCESS, deployment.logs)
+        self.assertEqual((root / ".env").read_text(), "APP_KEY=existing\n")
+        self.assertEqual((root / "public" / "build.txt").read_text(), "template\n")
+```
+
 FILE: backend/hosting/test_git_source.py
 ```python
 import errno
@@ -6571,11 +6867,10 @@ class DeploymentViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data["project"]
-        deployment = serializer.save(
-            config_snapshot=project.template.deploy_config.snapshot()
+        serializer.save(
+            config_snapshot=project.template.deploy_config.snapshot(),
+            logs="Queued for a deployment worker.\n",
         )
-        # Run in a background worker, not in the request:
-        # from .deploy import run_deployment; run_deployment(deployment)
 
 
 
@@ -7122,6 +7417,7 @@ application = get_asgi_application()
 
 FILE: backend/main/settings.py
 ```python
+import json
 import os
 from pathlib import Path
 
@@ -7147,6 +7443,13 @@ MAX_DOMAINS_PER_USER = 5
 USERS_REL_ROOT = "www/users"          # relative to HOSTING_HOME, which is what cPanel expects
 PLATFORM_DOMAIN = os.environ.get("PLATFORM_DOMAIN", "").strip().lower()
 WORKSPACE_MAX_MB = 500                # per user
+
+try:
+    DEPLOY_TRUSTED_SOURCES = json.loads(os.environ.get("DEPLOY_TRUSTED_SOURCES", "").strip() or "{}")
+except ValueError as error:
+    raise ImproperlyConfigured("DEPLOY_TRUSTED_SOURCES must be a JSON object.") from error
+if not isinstance(DEPLOY_TRUSTED_SOURCES, dict):
+    raise ImproperlyConfigured("DEPLOY_TRUSTED_SOURCES must be a JSON object.")
 
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "")

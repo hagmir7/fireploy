@@ -425,11 +425,10 @@ class DeploymentViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data["project"]
-        deployment = serializer.save(
-            config_snapshot=project.template.deploy_config.snapshot()
+        serializer.save(
+            config_snapshot=project.template.deploy_config.snapshot(),
+            logs="Queued for a deployment worker.\n",
         )
-        # Run in a background worker, not in the request:
-        # from .deploy import run_deployment; run_deployment(deployment)
 
 
 
