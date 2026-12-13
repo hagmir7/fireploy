@@ -26,9 +26,14 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
 
   function syncSource() {
     operation.run(async notice => {
-      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.uuid)}sync-source/`, { method: "POST" });
+      const path = itemRoute(routes.projects, project.uuid);
+      const { body } = await hostingRequest(`${path}sync-source/`, { method: "POST" });
       update({ ...project, git_sync: body });
       if (!body.error) {
+        if (project.domain && project.default_domain_status !== "active") {
+          const { body: refreshed } = await hostingRequest(path);
+          update(refreshed);
+        }
         notice(t(body.revision === git?.revision ? "workspace.gitCurrent" : "workspace.gitUpdated"));
       }
     });

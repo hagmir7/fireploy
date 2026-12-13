@@ -117,12 +117,16 @@ class Project(models.Model):
         return project_local_path(self.owner_id, self.slug)
 
     @property
-    def served_path(self):
+    def public_root(self):
         config = getattr(self.template, "deploy_config", None)
         root = PurePosixPath(config.document_root if config else "")
         if root.is_absolute() or ".." in root.parts:
             raise ValidationError("The document root must stay inside the project.")
-        return self.workspace_path.joinpath(*root.parts)
+        return root
+
+    @property
+    def served_path(self):
+        return self.workspace_path.joinpath(*self.public_root.parts)
 
     def save(self, *args, **kwargs):
         if not self.slug:

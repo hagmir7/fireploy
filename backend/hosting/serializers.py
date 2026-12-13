@@ -4,9 +4,10 @@ from pathlib import PurePosixPath
 from django.db import transaction
 from rest_framework import serializers
 
+from .exceptions import CPanelValidationError
 from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
-from .services.project_domains import platform_domain
+from .services.project_domains import default_domain_docroot, platform_domain
 from .services.subdomains import LABEL_RE
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
@@ -222,8 +223,17 @@ class ProjectSerializer(serializers.ModelSerializer):
         return git_sync_report(project, getattr(project, "_git_sync_result", None))
 
     def get_default_domain_status(self, project):
-        if project.domain:
-            return next((domain.status for domain in project.domains.all() if domain.name == project.domain), None)
+        if not project.domain:
+            return None
+        for domain in project.domains.all():
+            if domain.name == project.domain:
+                if domain.status == Domain.Status.ACTIVE:
+                    try:
+                        if domain.docroot != default_domain_docroot(project):
+                            return Domain.Status.PENDING
+                    except CPanelValidationError:
+                        return Domain.Status.FAILED
+                return domain.status
         return None
 
     def validate_name(self, value):

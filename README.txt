@@ -549,10 +549,11 @@ The Projects page is /dashboard/projects. Each project uses
 Run Django migrations before deploying the frontend so existing projects
 receive UUIDs. The project API still accepts its existing numeric IDs.
 Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
-project subdomains. cPanel points new addresses at the project directory itself
-under www/users/<user-id>/<project-slug>/. Keep private source and secrets out
-of public access. The project overview can retry setup. See README.md for the
-domain and serving configuration.
+project subdomains. cPanel uses the project directory plus the template's
+document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
+Keep private source and secrets out of public access. The project overview can
+retry setup or apply a changed template root. See README.md for Laravel
+template fields, Composer installation, and first-time environment setup.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.

@@ -367,7 +367,7 @@ class ProjectViewSet(ModelViewSet):
                 if domain is None:
                     raise ValidationError({"default_subdomain": "Choose another subdomain."})
             provision_workspace(project.owner_id, project.slug)
-        except (ValidationError, WorkspaceProvisioningError) as exc:
+        except (ValidationError, WorkspaceProvisioningError, CPanelValidationError) as exc:
             if domain is not None:
                 domain.delete()
             if project.source_archive:
@@ -376,11 +376,13 @@ class ProjectViewSet(ModelViewSet):
             if isinstance(exc, WorkspaceProvisioningError):
                 logger.error("Workspace setup failed: %s", exc)
                 raise WorkspaceUnavailable() from exc
+            if isinstance(exc, CPanelValidationError):
+                raise ValidationError({"template": str(exc)}) from exc
             raise
-        if domain is not None:
-            configure_default_domain(domain.pk)
         if project.source_type == Project.Source.GIT:
             project._git_sync_result = sync_git_source(project)
+        if domain is not None:
+            configure_default_domain(domain.pk)
 
     @action(detail=False, methods=["get"], url_path="domain-options")
     def domain_options(self, request):
@@ -400,7 +402,12 @@ class ProjectViewSet(ModelViewSet):
         project = self.get_object()
         if project.source_type != Project.Source.GIT:
             raise ValidationError("Only Git projects can sync source code.")
-        return Response(git_sync_report(project, sync_git_source(project)))
+        state = sync_git_source(project)
+        if not state["error"] and project.domain:
+            domain = project.domains.filter(name=project.domain, kind=Domain.Kind.SUBDOMAIN, parent__isnull=True).first()
+            if domain is not None:
+                configure_default_domain(domain.pk)
+        return Response(git_sync_report(project, state))
 
 
 class DeploymentViewSet(ModelViewSet):

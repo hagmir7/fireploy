@@ -9,7 +9,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .exceptions import CPanelError, ResourceAlreadyExists, ResourceNotFound
-from .models import DeployConfig, Project, Technology, Template, TemplateCategory
+from .models import DeployConfig, Domain, Project, Technology, Template, TemplateCategory
 from .services import AddDomainResult, CreatedDatabase, DatabaseInfo, MySQLService
 from .services.subdomains import Subdomain
 
@@ -162,7 +162,7 @@ class HostingManagementTests(TestCase):
             self.assertEqual(sync.call_count, 2)
 
     @override_settings(CPANEL_USERNAME="sc4agha6919", PLATFORM_DOMAIN="sites.example.test")
-    def test_project_default_domain_uses_workspace_root_and_can_retry(self):
+    def test_project_default_domain_uses_template_root_and_can_reconcile_existing_mapping(self):
         technology = Technology.objects.create(name="PHP")
         template = Template.objects.create(
             name="Laravel", technology=technology, category=TemplateCategory.objects.create(name="Web"),
@@ -177,24 +177,33 @@ class HostingManagementTests(TestCase):
         with (
             patch("hosting.views.provision_workspace"),
             patch("hosting.views.sync_git_source", return_value={"revision": "", "error": ""}),
-            patch("hosting.services.project_domains.CPanelClient"),
+            patch("hosting.services.project_domains.CPanelClient") as client,
             patch("hosting.services.project_domains.SubdomainService") as service,
         ):
             subdomains = service.return_value
+            fileman = client.return_value.__enter__.return_value.api2
+            fileman.return_value = {"cpanelresult": {"event": {"result": 1}, "data": []}}
             subdomains.get.side_effect = ResourceNotFound("Missing")
             subdomains.create_subdomain.side_effect = CPanelError("Provider temporarily unavailable")
             response = self.client.post("/api/projects/", payload, format="json")
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["domain"], "testwebsite.sites.example.test")
-            self.assertEqual(project["default_domain_status"], "failed")
-            docroot = f"www/users/{self.member.pk}/{project['slug']}"
+            self.assertEqual(project["default_domain_status"], "pending")
+            workspace = f"www/users/{self.member.pk}/{project['slug']}"
+            docroot = f"{workspace}/public"
             self.assertEqual(project["docroot"], docroot)
+            subdomains.create_subdomain.assert_not_called()
+            retry = f"/api/projects/{project['id']}/retry-default-domain/"
+            fileman.return_value["cpanelresult"]["data"] = [{"file": "public", "type": "link"}]
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "pending")
+            subdomains.create_subdomain.assert_not_called()
+            fileman.return_value["cpanelresult"]["data"] = [{"file": "public", "type": "dir"}]
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
             subdomains.create_subdomain.assert_called_once_with(
                 "testwebsite", rootdomain="sites.example.test", docroot=f"public_html/{docroot[4:]}",
             )
 
-            retry = f"/api/projects/{project['id']}/retry-default-domain/"
             self.client.force_login(get_user_model().objects.create_user(username="another-member"))
             self.assertEqual(self.client.post(retry).status_code, 404)
             duplicate = self.client.post("/api/projects/", {**payload, "name": "Other"}, format="json")
@@ -206,8 +215,17 @@ class HostingManagementTests(TestCase):
             subdomains.get.side_effect = None
             subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", "public_html/other")
             self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
-            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", f"home:/{docroot}")
-            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "active")
+            subdomains.change_docroot.assert_not_called()
+
+            Domain.objects.filter(name=project["domain"]).update(docroot=workspace, status=Domain.Status.ACTIVE)
+            Project.objects.filter(pk=project["id"]).update(docroot=workspace)
+            self.assertEqual(self.client.get(f"/api/projects/{project['id']}/").json()["default_domain_status"], "pending")
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", workspace)
+            subdomains.change_docroot.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", docroot)
+            response = self.client.post(retry).json()
+            self.assertEqual(response["default_domain_status"], "active")
+            self.assertEqual(response["docroot"], docroot)
+            subdomains.change_docroot.assert_called_once_with(project["domain"], f"public_html/{docroot[4:]}")
             subdomains.create_subdomain.assert_called_once()
 
 

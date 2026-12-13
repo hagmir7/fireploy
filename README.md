@@ -63,9 +63,35 @@ If sync reports a storage error, check the specific message on the project overv
 
 Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.
 
-During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to use the project directory itself as its document root, at `/home/sc4agha6919/www/users/<user-id>/<project-slug>/`. Open the project Overview to retry incomplete cPanel setup. Existing domain mappings keep their recorded document roots.
+During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and appends the template’s document root to the project path for the cPanel mapping. For example, `public` maps the subdomain to `/home/sc4agha6919/www/users/<user-id>/<project-slug>/public`. Leaving the document root blank maps it to the project directory. The Git checkout still uses the project directory. Fireploy waits for the selected public directory to exist before configuring cPanel. Open the project Overview to retry setup or apply a changed template root to an existing default domain.
 
-Keep application internals private. For Laravel, the web server should expose only the entry point and assets in `public/`. When cloning into a mapped project root, apply the server-level protection described above before running Git sync. The domain mapping sets up routing. Publishing, DNS propagation, and TLS readiness are separate.
+Keep application internals private. Apply server-level protection to the raw checkout, including when it is reachable through another hostname under the account's shared web root. Allow traffic only to the intended public directory. The domain mapping sets up routing. Publishing, DNS propagation, and TLS readiness are separate.
+
+### Laravel template
+
+In **Templates**, choose the PHP technology, set **Document root** to `public`, and add the following under **Required files**, one path per line:
+
+```text
+artisan
+composer.json
+composer.lock
+.env.example
+public/index.php
+```
+
+From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. The current Fireploy dashboard queues deployments, so run these commands in the project's hosting environment until an isolated deployment worker is available.
+
+```bash
+if [ ! -e .env ]; then
+  (umask 077; cp .env.example .env)
+fi
+composer install --no-dev --optimize-autoloader --no-interaction
+if grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
+  php artisan key:generate --force
+fi
+```
+
+Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
 
 ### Django application database
 

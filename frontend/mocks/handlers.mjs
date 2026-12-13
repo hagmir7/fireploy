@@ -131,10 +131,11 @@ export function createDemoHandlers({ staff = false } = {}) {
         return json({ default_subdomain: ["Choose another subdomain."] }, 400);
       }
       const id = nextId();
+      const publicRoot = template.deploy_config?.document_root?.split("/").filter(part => part && part !== ".").join("/");
       const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
-        docroot: domain ? `www/users/${user.id}/project-${id}` : "",
+        docroot: domain ? [`www/users/${user.id}/project-${id}`, publicRoot].filter(Boolean).join("/") : "",
         default_domain_status: domain ? "active" : null,
         created_at: now(), updated_at: now(),
         git_sync: data.source_type === "git" ? {

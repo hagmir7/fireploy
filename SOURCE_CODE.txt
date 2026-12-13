@@ -196,7 +196,7 @@ This section describes the accumulated implementation, independently of the roll
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
 | Project identifiers | `backend/hosting/models.py`, `backend/hosting/views.py`, `backend/hosting/migrations/0003_project_uuid.py`, `frontend/lib/workspace-routes.mjs` | Each project has a unique immutable UUID in API responses. Owner/staff detail routes and actions accept UUIDs and existing numeric IDs. Keep the numeric primary key for relationships and workspace slugs for filesystem paths. Apply migrations before releasing the UUID frontend. |
 | GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. With `GIT_WORKSPACE_CHECKOUTS=True`, the Git checkout is the project folder itself at `<workspace>/<user-id>/<project-slug>/`. The next sync can relocate a private checkout into an empty folder or flatten a sole checkout from the previous nested layout. Keep workspace sources inaccessible over HTTP and keep sync separate from publishing. |
-| Default project domains | `backend/hosting/services/project_domains.py`, `backend/hosting/views.py`, project wizard and overview | `GET /api/projects/domain-options/` supplies the cPanel-hosted suffix. Project creation optionally reserves a unique `default_subdomain` and maps it directly to `www/users/<user-id>/<project-slug>/`. Require server-level protection when this folder holds a Git checkout. `POST /api/projects/<id>/retry-default-domain/` is owner/staff scoped and verifies the recorded document root before reporting the mapping active. DNS, TLS and publishing are separate. |
+| Default project domains | `backend/hosting/services/project_domains.py`, `backend/hosting/views.py`, project wizard and overview | `GET /api/projects/domain-options/` supplies the cPanel-hosted suffix. Project creation optionally reserves a unique `default_subdomain` and appends the template's relative document root to the project folder for cPanel. Keep the Git checkout in the project directory. A nested document root must exist as a directory before provisioning. The owner/staff retry action reconciles an existing mapping only with its recorded cPanel root and verifies the final provider root. DNS, TLS and publishing are separate. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
 | Owned domains and DNS | `frontend/components/management/owned-domains-panel.jsx`, `domain-zone.jsx`, `mocks/handlers.mjs` | Enable for the demo or for a compatible owner-scoped API via `NEXT_PUBLIC_OWNED_DOMAINS=1`. Keep staff raw cPanel tools at `/cpanel/domains`. Verify TXT proof, show settings, and require the exact listed record type and name for DNS updates and deletes. The current Django gaps are documented in `BACKEND_GAPS.md`. |
 | Management screens | `frontend/components/management/` | Shared shadcn panels, searchable resource tables, modal create/edit forms, delete confirmation, loading/empty/error/pending/success feedback, refreshed lists and disabled navigation during writes. |
@@ -379,6 +379,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Template document roots, cPanel mapping, Laravel guide, snapshot | Use the template's relative public directory for default subdomains and reconcile existing mappings. Document Laravel environment, Composer, and key setup. | Verified the live laragon.wecima.blog document root ends in /public. All 66 Django tests, lint, typecheck, frontend unit tests and the Git browser scenario passed. No migration was needed. |
 | 2026-12-13 | Git checkout placement, conflict feedback, guide, snapshot | Allow cPanel's empty `cgi-bin` directory during clone and relocation, and allow non-overlapping untracked files during pull. | Confirmed the empty `cgi-bin` was the sole entry in the affected cPanel project. Django system checks and all 66 tests passed, including checkout placement and ignored-file collision protection. Frontend lint and unit tests passed. |
 | 2026-12-13 | Dashboard routes, project API and migration, tests, guides, snapshot | Added section URLs and UUID project and tab URLs. Backfilled existing projects while preserving numeric API routes and owner/staff access. | Applied the local SQLite migration and preserved existing IDs and slugs. Verified unique UUIDs for two pre-existing projects in an isolated migration. All 66 Django tests, frontend lint, typecheck, unit tests, six Playwright cases and the cPanel build passed. Standalone browser checks covered direct links, refresh, French locale and malformed UUIDs. |
 | 2026-12-13 | Git storage diagnostics, translations, guide, snapshot | Report why Git could not use project storage and retain existing checkout status after a failed relocation. | Django system checks and all 66 tests passed, including protection, permissions and cross-filesystem cases. Frontend lint and unit tests passed. |
@@ -388,7 +389,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Git storage, environment example, guides, snapshot | Support protected Git checkouts under each project’s workspace and move existing checkouts there at their next sync. | Django checks and all 63 tests passed. The Git fixture verified relocation with local edits, fast-forward pull, fresh workspace cloning, and symlink rejection. |
 | 2026-12-13 | Account pages, auth guide, snapshot | Use the existing session on sign-in and registration, including when a form receives HTTP 409. | Frontend lint, unit tests and cPanel build passed. Three browser checks on the standalone build covered the localized redirect and conflicts with and without a valid session. All 20 Django authentication tests passed. |
 | 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
-| 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -702,7 +702,7 @@ FILE: BACKEND_GAPS.md
 | Member domains and DNS | Django's `/api/domains/` still serves existing staff cPanel aliases. The draft owner-scoped domain viewset depends on services and serializers that are absent. | Member domain, verification, settings and DNS screens run in the demo and can target a compatible API with `NEXT_PUBLIC_OWNED_DOMAINS=1`. |
 | Domain settings and docroot changes | The owner's project attachment, domain settings application, TXT verification and per-domain DNS CRUD are not wired to the current provider backend. | The frontend submits the documented payloads. The demo models attachment, validation, settings and record conflicts without making live hosting changes. |
 | Project source and local workspace | Django validates ZIP uploads and clones public GitHub repositories into private storage or configured, HTTP-blocked project workspaces. The source sync action can fast-forward a Git checkout. No deploy step extracts ZIPs or publishes either source through the API. | The wizard supports ZIP uploads and public GitHub sources. The project Overview shows the synced commit and offers clone or pull. A request already accepted by Django can still complete on the server. |
-| Default project domains | When `PLATFORM_DOMAIN` is configured, Django reserves the selected subdomain and requests a cPanel mapping directly to its project directory. DNS and TLS readiness are outside this check. | The creation wizard previews the address. The project Overview shows its document root and offers an incomplete setup retry. |
+| Default project domains | When `PLATFORM_DOMAIN` is configured, Django reserves the selected subdomain and maps it to the template's existing public directory inside the project. DNS and TLS readiness are outside this check. | The creation wizard previews the address. The project Overview shows its document root and offers a retry for incomplete setup or template root changes. |
 
 ## Assumptions
 
@@ -780,9 +780,35 @@ If sync reports a storage error, check the specific message on the project overv
 
 Set `PLATFORM_DOMAIN` in `backend/.env` to a DNS domain hosted in the configured cPanel account and restart Django. Use a different registered domain from the dashboard and API when serving user-controlled sites. Leave the setting blank to disable default project addresses.
 
-During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and asks cPanel to use the project directory itself as its document root, at `/home/sc4agha6919/www/users/<user-id>/<project-slug>/`. Open the project Overview to retry incomplete cPanel setup. Existing domain mappings keep their recorded document roots.
+During project creation, choose a label such as `testwebsite`. Fireploy reserves the hostname and appends the template’s document root to the project path for the cPanel mapping. For example, `public` maps the subdomain to `/home/sc4agha6919/www/users/<user-id>/<project-slug>/public`. Leaving the document root blank maps it to the project directory. The Git checkout still uses the project directory. Fireploy waits for the selected public directory to exist before configuring cPanel. Open the project Overview to retry setup or apply a changed template root to an existing default domain.
 
-Keep application internals private. For Laravel, the web server should expose only the entry point and assets in `public/`. When cloning into a mapped project root, apply the server-level protection described above before running Git sync. The domain mapping sets up routing. Publishing, DNS propagation, and TLS readiness are separate.
+Keep application internals private. Apply server-level protection to the raw checkout, including when it is reachable through another hostname under the account's shared web root. Allow traffic only to the intended public directory. The domain mapping sets up routing. Publishing, DNS propagation, and TLS readiness are separate.
+
+### Laravel template
+
+In **Templates**, choose the PHP technology, set **Document root** to `public`, and add the following under **Required files**, one path per line:
+
+```text
+artisan
+composer.json
+composer.lock
+.env.example
+public/index.php
+```
+
+From the checkout root on the hosting account, initialize Laravel after cloning your trusted repository. Use the PHP version and extensions required by your `composer.json`. The current Fireploy dashboard queues deployments, so run these commands in the project's hosting environment until an isolated deployment worker is available.
+
+```bash
+if [ ! -e .env ]; then
+  (umask 077; cp .env.example .env)
+fi
+composer install --no-dev --optimize-autoloader --no-interaction
+if grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
+  php artisan key:generate --force
+fi
+```
+
+Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` to the HTTPS site URL, and the project's `DB_*` credentials in its private `.env`. Keep the existing `APP_KEY` when redeploying. For an app using Vite, run `npm ci` and `npm run build`. Run `php artisan optimize` after completing the environment configuration. Keep credentials and the generated key out of Git and template fields. [Laravel deployment](https://laravel.com/docs/deployment) · [Laravel configuration](https://laravel.com/docs/configuration)
 
 ### Django application database
 
@@ -1393,10 +1419,11 @@ The Projects page is /dashboard/projects. Each project uses
 Run Django migrations before deploying the frontend so existing projects
 receive UUIDs. The project API still accepts its existing numeric IDs.
 Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
-project subdomains. cPanel points new addresses at the project directory itself
-under www/users/<user-id>/<project-slug>/. Keep private source and secrets out
-of public access. The project overview can retry setup. See README.md for the
-domain and serving configuration.
+project subdomains. cPanel uses the project directory plus the template's
+document root, such as www/users/<user-id>/<project-slug>/public for Laravel.
+Keep private source and secrets out of public access. The project overview can
+retry setup or apply a changed template root. See README.md for Laravel
+template fields, Composer installation, and first-time environment setup.
 Device-local project drafts remain available separately.
 See README.md for the demo, deployment logs and the member domain console.
 BACKEND_GAPS.md describes the APIs that require additional Django work.
@@ -2263,12 +2290,16 @@ class Project(models.Model):
         return project_local_path(self.owner_id, self.slug)
 
     @property
-    def served_path(self):
+    def public_root(self):
         config = getattr(self.template, "deploy_config", None)
         root = PurePosixPath(config.document_root if config else "")
         if root.is_absolute() or ".." in root.parts:
             raise ValidationError("The document root must stay inside the project.")
-        return self.workspace_path.joinpath(*root.parts)
+        return root
+
+    @property
+    def served_path(self):
+        return self.workspace_path.joinpath(*self.public_root.parts)
 
     def save(self, *args, **kwargs):
         if not self.slug:
@@ -2499,9 +2530,10 @@ from pathlib import PurePosixPath
 from django.db import transaction
 from rest_framework import serializers
 
+from .exceptions import CPanelValidationError
 from .models import DeployConfig, Deployment, Domain, Item, Project, Technology, Template, TemplateCategory
 from .services.git_source import GIT_BRANCH, GitSyncError, git_sync_report, github_url
-from .services.project_domains import platform_domain
+from .services.project_domains import default_domain_docroot, platform_domain
 from .services.subdomains import LABEL_RE
 
 MAX_ARCHIVE_SIZE = 100 * 1024 * 1024  # 100 MB
@@ -2717,8 +2749,17 @@ class ProjectSerializer(serializers.ModelSerializer):
         return git_sync_report(project, getattr(project, "_git_sync_result", None))
 
     def get_default_domain_status(self, project):
-        if project.domain:
-            return next((domain.status for domain in project.domains.all() if domain.name == project.domain), None)
+        if not project.domain:
+            return None
+        for domain in project.domains.all():
+            if domain.name == project.domain:
+                if domain.status == Domain.Status.ACTIVE:
+                    try:
+                        if domain.docroot != default_domain_docroot(project):
+                            return Domain.Status.PENDING
+                    except CPanelValidationError:
+                        return Domain.Status.FAILED
+                return domain.status
         return None
 
     def validate_name(self, value):
@@ -3677,16 +3718,18 @@ def sync_git_source(project):
 FILE: backend/hosting/services/project_domains.py
 ```python
 import logging
+from pathlib import PurePosixPath
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from ..exceptions import CPanelConflict, CPanelError, ResourceAlreadyExists, ResourceNotFound
-from ..models import Domain
+from ..exceptions import CPanelConflict, CPanelError, CPanelValidationError, ResourceAlreadyExists, ResourceNotFound
+from ..models import Domain, Project
 from .client import CPanelClient
-from .domains import DOMAIN_RE
+from .domains import DOMAIN_RE, normalize_docroot
 from .subdomains import SubdomainService
-from .workspace import CPANEL_HOME
+from .workspace import CPANEL_HOME, fileman_rows
 
 logger = logging.getLogger(__name__)
 
@@ -3698,6 +3741,18 @@ def platform_domain():
     return ""
 
 
+def default_domain_docroot(project):
+    if getattr(project.template, "deploy_config", None) is None:
+        raise CPanelValidationError("The project needs a template with a deployment configuration.")
+    try:
+        path = normalize_docroot(str(PurePosixPath(project.workspace_rel) / project.public_root))
+    except ValidationError as error:
+        raise CPanelValidationError("The template document root must stay inside the project.") from error
+    if len(path) > 255:
+        raise CPanelValidationError("The template document root is too long.")
+    return path
+
+
 @transaction.atomic
 def reserve_default_domain(project, label):
     domain, created = Domain.objects.get_or_create(
@@ -3706,7 +3761,7 @@ def reserve_default_domain(project, label):
             "owner": project.owner,
             "project": project,
             "kind": Domain.Kind.SUBDOMAIN,
-            "docroot": project.workspace_rel,
+            "docroot": default_domain_docroot(project),
         },
     )
     if not created:
@@ -3722,19 +3777,37 @@ def _canonical_docroot(path):
     return f"public_html/{path[4:]}" if path.startswith("www/") else path
 
 
+def _public_directory_exists(client, project, desired_root):
+    workspace = PurePosixPath(project.workspace_rel)
+    parent = workspace
+    for component in PurePosixPath(desired_root).relative_to(workspace).parts:
+        response = client.api2("Fileman", "listfiles", dir=str(parent), timeout=(5, 10))
+        if not any(row.get("file") == component and row.get("type") == "dir" for row in fileman_rows(response)):
+            return False
+        parent /= component
+    return True
+
+
 @transaction.atomic
 def configure_default_domain(pk):
     domain = Domain.objects.select_for_update().get(pk=pk)
-    if domain.status == Domain.Status.ACTIVE:
+    project = domain.project
+    if project is None:
         return
-
     label, _, root = domain.name.partition(".")
     try:
+        desired_root = default_domain_docroot(project)
+        if domain.status == Domain.Status.ACTIVE and domain.docroot == desired_root:
+            return
         if root != platform_domain():
             raise CPanelError("The reserved domain differs from the configured platform domain.")
         with CPanelClient(settings.CPANEL_USERNAME, settings.CPANEL_PASSWORD) as client:
+            if not _public_directory_exists(client, project, desired_root):
+                domain.status = Domain.Status.PENDING
+                domain.save(update_fields=["status", "updated_at"])
+                return
             service = SubdomainService(client)
-            expected_root = _canonical_docroot(domain.docroot)
+            expected_root = _canonical_docroot(desired_root)
             try:
                 subdomain = service.get(domain.name)
             except ResourceNotFound:
@@ -3742,6 +3815,12 @@ def configure_default_domain(pk):
                     subdomain = service.create_subdomain(label, rootdomain=root, docroot=expected_root)
                 except ResourceAlreadyExists:
                     subdomain = service.get(domain.name)
+            recorded_root = _canonical_docroot(domain.docroot)
+            if (
+                subdomain.fqdn == domain.name and recorded_root != expected_root
+                and _canonical_docroot(subdomain.docroot) == recorded_root
+            ):
+                subdomain = service.change_docroot(domain.name, expected_root)
             if subdomain.fqdn != domain.name or _canonical_docroot(subdomain.docroot) != expected_root:
                 raise CPanelConflict("The subdomain points to a different project directory.")
     except CPanelError as exc:
@@ -3749,7 +3828,9 @@ def configure_default_domain(pk):
         domain.status = Domain.Status.FAILED
     else:
         domain.status = Domain.Status.ACTIVE
-    domain.save(update_fields=["status", "updated_at"])
+        domain.docroot = desired_root
+        Project.objects.filter(pk=project.pk).update(docroot=desired_root)
+    domain.save(update_fields=["status", "docroot", "updated_at"])
 ```
 
 FILE: backend/hosting/services/mysql.py
@@ -5343,7 +5424,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .exceptions import CPanelError, ResourceAlreadyExists, ResourceNotFound
-from .models import DeployConfig, Project, Technology, Template, TemplateCategory
+from .models import DeployConfig, Domain, Project, Technology, Template, TemplateCategory
 from .services import AddDomainResult, CreatedDatabase, DatabaseInfo, MySQLService
 from .services.subdomains import Subdomain
 
@@ -5496,7 +5577,7 @@ class HostingManagementTests(TestCase):
             self.assertEqual(sync.call_count, 2)
 
     @override_settings(CPANEL_USERNAME="sc4agha6919", PLATFORM_DOMAIN="sites.example.test")
-    def test_project_default_domain_uses_workspace_root_and_can_retry(self):
+    def test_project_default_domain_uses_template_root_and_can_reconcile_existing_mapping(self):
         technology = Technology.objects.create(name="PHP")
         template = Template.objects.create(
             name="Laravel", technology=technology, category=TemplateCategory.objects.create(name="Web"),
@@ -5511,24 +5592,33 @@ class HostingManagementTests(TestCase):
         with (
             patch("hosting.views.provision_workspace"),
             patch("hosting.views.sync_git_source", return_value={"revision": "", "error": ""}),
-            patch("hosting.services.project_domains.CPanelClient"),
+            patch("hosting.services.project_domains.CPanelClient") as client,
             patch("hosting.services.project_domains.SubdomainService") as service,
         ):
             subdomains = service.return_value
+            fileman = client.return_value.__enter__.return_value.api2
+            fileman.return_value = {"cpanelresult": {"event": {"result": 1}, "data": []}}
             subdomains.get.side_effect = ResourceNotFound("Missing")
             subdomains.create_subdomain.side_effect = CPanelError("Provider temporarily unavailable")
             response = self.client.post("/api/projects/", payload, format="json")
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["domain"], "testwebsite.sites.example.test")
-            self.assertEqual(project["default_domain_status"], "failed")
-            docroot = f"www/users/{self.member.pk}/{project['slug']}"
+            self.assertEqual(project["default_domain_status"], "pending")
+            workspace = f"www/users/{self.member.pk}/{project['slug']}"
+            docroot = f"{workspace}/public"
             self.assertEqual(project["docroot"], docroot)
+            subdomains.create_subdomain.assert_not_called()
+            retry = f"/api/projects/{project['id']}/retry-default-domain/"
+            fileman.return_value["cpanelresult"]["data"] = [{"file": "public", "type": "link"}]
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "pending")
+            subdomains.create_subdomain.assert_not_called()
+            fileman.return_value["cpanelresult"]["data"] = [{"file": "public", "type": "dir"}]
+            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
             subdomains.create_subdomain.assert_called_once_with(
                 "testwebsite", rootdomain="sites.example.test", docroot=f"public_html/{docroot[4:]}",
             )
 
-            retry = f"/api/projects/{project['id']}/retry-default-domain/"
             self.client.force_login(get_user_model().objects.create_user(username="another-member"))
             self.assertEqual(self.client.post(retry).status_code, 404)
             duplicate = self.client.post("/api/projects/", {**payload, "name": "Other"}, format="json")
@@ -5540,8 +5630,17 @@ class HostingManagementTests(TestCase):
             subdomains.get.side_effect = None
             subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", "public_html/other")
             self.assertEqual(self.client.post(retry).json()["default_domain_status"], "failed")
-            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", f"home:/{docroot}")
-            self.assertEqual(self.client.post(retry).json()["default_domain_status"], "active")
+            subdomains.change_docroot.assert_not_called()
+
+            Domain.objects.filter(name=project["domain"]).update(docroot=workspace, status=Domain.Status.ACTIVE)
+            Project.objects.filter(pk=project["id"]).update(docroot=workspace)
+            self.assertEqual(self.client.get(f"/api/projects/{project['id']}/").json()["default_domain_status"], "pending")
+            subdomains.get.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", workspace)
+            subdomains.change_docroot.return_value = Subdomain(project["domain"], "testwebsite", "sites.example.test", docroot)
+            response = self.client.post(retry).json()
+            self.assertEqual(response["default_domain_status"], "active")
+            self.assertEqual(response["docroot"], docroot)
+            subdomains.change_docroot.assert_called_once_with(project["domain"], f"public_html/{docroot[4:]}")
             subdomains.create_subdomain.assert_called_once()
 
 
@@ -6390,7 +6489,7 @@ class ProjectViewSet(ModelViewSet):
                 if domain is None:
                     raise ValidationError({"default_subdomain": "Choose another subdomain."})
             provision_workspace(project.owner_id, project.slug)
-        except (ValidationError, WorkspaceProvisioningError) as exc:
+        except (ValidationError, WorkspaceProvisioningError, CPanelValidationError) as exc:
             if domain is not None:
                 domain.delete()
             if project.source_archive:
@@ -6399,11 +6498,13 @@ class ProjectViewSet(ModelViewSet):
             if isinstance(exc, WorkspaceProvisioningError):
                 logger.error("Workspace setup failed: %s", exc)
                 raise WorkspaceUnavailable() from exc
+            if isinstance(exc, CPanelValidationError):
+                raise ValidationError({"template": str(exc)}) from exc
             raise
-        if domain is not None:
-            configure_default_domain(domain.pk)
         if project.source_type == Project.Source.GIT:
             project._git_sync_result = sync_git_source(project)
+        if domain is not None:
+            configure_default_domain(domain.pk)
 
     @action(detail=False, methods=["get"], url_path="domain-options")
     def domain_options(self, request):
@@ -6423,7 +6524,12 @@ class ProjectViewSet(ModelViewSet):
         project = self.get_object()
         if project.source_type != Project.Source.GIT:
             raise ValidationError("Only Git projects can sync source code.")
-        return Response(git_sync_report(project, sync_git_source(project)))
+        state = sync_git_source(project)
+        if not state["error"] and project.domain:
+            domain = project.domains.filter(name=project.domain, kind=Domain.Kind.SUBDOMAIN, parent__isnull=True).first()
+            if domain is not None:
+                configure_default_domain(domain.pk)
+        return Response(git_sync_report(project, state))
 
 
 class DeploymentViewSet(ModelViewSet):
@@ -9564,9 +9670,14 @@ function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRem
 
   function syncSource() {
     operation.run(async notice => {
-      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.uuid)}sync-source/`, { method: "POST" });
+      const path = itemRoute(routes.projects, project.uuid);
+      const { body } = await hostingRequest(`${path}sync-source/`, { method: "POST" });
       update({ ...project, git_sync: body });
       if (!body.error) {
+        if (project.domain && project.default_domain_status !== "active") {
+          const { body: refreshed } = await hostingRequest(path);
+          update(refreshed);
+        }
         notice(t(body.revision === git?.revision ? "workspace.gitCurrent" : "workspace.gitUpdated"));
       }
     });
@@ -14045,10 +14156,11 @@ export function createDemoHandlers({ staff = false } = {}) {
         return json({ default_subdomain: ["Choose another subdomain."] }, 400);
       }
       const id = nextId();
+      const publicRoot = template.deploy_config?.document_root?.split("/").filter(part => part && part !== ".").join("/");
       const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
-        docroot: domain ? `www/users/${user.id}/project-${id}` : "",
+        docroot: domain ? [`www/users/${user.id}/project-${id}`, publicRoot].filter(Boolean).join("/") : "",
         default_domain_status: domain ? "active" : null,
         created_at: now(), updated_at: now(),
         git_sync: data.source_type === "git" ? {
