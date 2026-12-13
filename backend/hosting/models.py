@@ -1,4 +1,5 @@
 import secrets
+import uuid
 from pathlib import PurePosixPath
 
 from django.conf import settings
@@ -80,6 +81,7 @@ class Project(models.Model):
 
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="projects")
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     technology = models.ForeignKey(Technology, on_delete=models.PROTECT, related_name="projects")
     template = models.ForeignKey(
         Template,

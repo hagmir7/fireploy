@@ -8,11 +8,13 @@ import { authRequest } from "@/lib/auth";
 import { useI18n } from "@/components/locale-provider";
 import LanguageSwitcher from "@/components/language-switcher";
 import AccountMenu from "@/components/account-menu";
+import { stripLocale } from "@/lib/i18n/routing.mjs";
 
 export default function Navigation() {
   const pathname = usePathname();
   const { href, t } = useI18n();
-  const inDashboard = pathname.endsWith("/dashboard");
+  const path = stripLocale(pathname);
+  const inDashboard = path === "/dashboard" || path.startsWith("/dashboard/");
   const [user, setUser] = useState(null);
   useEffect(() => {
     const controller = new AbortController();

@@ -10,6 +10,7 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import (
     SAFE_METHODS,
     AllowAny,
@@ -342,11 +343,19 @@ class ProjectViewSet(ModelViewSet):
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
+    lookup_value_regex = r"(?:[0-9]{1,19}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
 
     def get_queryset(self):
         qs = Project.objects.select_related("technology", "template").prefetch_related("domains")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
+
+    def get_object(self):
+        identifier = self.kwargs["pk"]
+        lookup = {"pk": identifier} if identifier.isdecimal() else {"uuid": identifier}
+        project = get_object_or_404(self.filter_queryset(self.get_queryset()), **lookup)
+        self.check_object_permissions(self.request, project)
+        return project
 
     def perform_create(self, serializer):
         label = serializer.validated_data.pop("default_subdomain", None)

@@ -24,6 +24,7 @@ export function createDemoHandlers({ staff = false } = {}) {
   const missing = () => fail(404, "Resource not found.");
   const nextId = () => ++sequence;
   const find = (rows, id) => rows.find(row => String(row.id) === String(id));
+  const findProject = identifier => projects.find(row => row.uuid === identifier || String(row.id) === String(identifier));
   const drop = (rows, row) => rows.splice(rows.indexOf(row), 1);
   const byName = (rows, data, id) => rows.some(row => row.name === data.name && row.id !== id);
   const configDefault = { force_https: true, www_redirect: "keep", redirect_url: "", php_version: "" };
@@ -130,7 +131,7 @@ export function createDemoHandlers({ staff = false } = {}) {
         return json({ default_subdomain: ["Choose another subdomain."] }, 400);
       }
       const id = nextId();
-      const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
+      const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
         docroot: domain ? `www/users/${user.id}/project-${id}` : "",
@@ -143,14 +144,14 @@ export function createDemoHandlers({ staff = false } = {}) {
       return json(projectRow(row), 201);
     }),
     http.post("/api/projects/:id/sync-source/", ({ params }) => {
-      const row = find(projects, params.id);
+      const row = findProject(params.id);
       if (!row) return missing();
       if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
       row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
-      const row = find(projects, params.id);
+      const row = findProject(params.id);
       if (!row) return missing();
       if (request.method === "DELETE") {
         drop(projects, row);

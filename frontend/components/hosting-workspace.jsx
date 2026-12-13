@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import BrandLink from "@/components/brand-link";
 import {
   Boxes, ChevronRight, Database, Folder, FolderPen, FolderTree, Gauge, Globe2,
@@ -16,24 +18,23 @@ import DomainsPanel from './management/domains-panel'
 import ZonesPanel from './management/zones-panel'
 import MySQLPanel from './management/mysql-panel'
 import CatalogPanel from './management/catalog-panel'
-import ProjectsPanel from './management/projects-panel'
+import ProjectsPanel, { ProjectPagePanel } from './management/projects-panel'
 import OwnedDomainsPanel from './management/owned-domains-panel'
 import WorkspaceSummary from './management/workspace-summary'
 import { ownedDomainsEnabled } from '@/lib/hosting-api'
+import { dashboardPath } from '@/lib/workspace-routes.mjs'
 
 const catalogSections = ['templates', 'categories', 'technologies']
 const workspaceGroup = ['manage.workspaceGroup', [
   ['summary', Gauge], ['projects', Folder], ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
 ]]
 
-export default function HostingWorkspace({ user }) {
-  const { t } = useI18n()
-  const [section, setSection] = useState('summary')
+export default function HostingWorkspace({ user, route }) {
+  const { href, t } = useI18n()
+  const router = useRouter()
   const [busy, setBusy] = useState(false)
-  const [startWizard, setStartWizard] = useState(false)
   function go(next, create = false) {
-    setSection(next)
-    setStartWizard(create)
+    router.push(href(create ? '/dashboard/projects/new' : dashboardPath(next)))
   }
   const groups = user.is_staff
     ? [
@@ -50,6 +51,12 @@ export default function HostingWorkspace({ user }) {
         workspaceGroup,
       ]
     : [workspaceGroup]
+
+  const allowed = groups.some(([, items]) => items.some(([id]) => id === route.section))
+  const section = allowed ? route.section : 'summary'
+  useEffect(() => {
+    if (!allowed) router.replace(href('/dashboard'))
+  }, [allowed, href, router])
 
   return (
     <div className='mt-3 grid min-w-0 items-start gap-3 lg:block'>
@@ -72,16 +79,18 @@ export default function HostingWorkspace({ user }) {
                     <Button
                       key={id}
                       variant={section === id ? 'secondary' : 'ghost'}
-                      disabled={busy}
-                      aria-current={section === id ? 'page' : undefined}
-                      onClick={() => go(id)}
+                      asChild
                       className={`h-10 justify-start rounded-md px-2.5 text-sm font-normal sm:h-10 lg:w-full ${section === id ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
                     >
-                      <Icon className='size-4' />
-                      {t(`manage.${id}`)}
-                      {section === id && (
-                        <ChevronRight className='ms-auto hidden size-3.5 rtl:rotate-180 lg:block' />
-                      )}
+                      <Link href={href(dashboardPath(id))} aria-current={section === id ? 'page' : undefined}
+                        aria-disabled={busy || undefined} tabIndex={busy ? -1 : undefined}
+                        onClick={event => { if (busy) event.preventDefault() }}>
+                        <Icon className='size-4' />
+                        {t(`manage.${id}`)}
+                        {section === id && (
+                          <ChevronRight className='ms-auto hidden size-3.5 rtl:rotate-180 lg:block' />
+                        )}
+                      </Link>
                     </Button>
                   ))}
                 </div>
@@ -125,7 +134,9 @@ export default function HostingWorkspace({ user }) {
         ) : section === 'summary' ? (
           <WorkspaceSummary go={go} />
         ) : section === 'projects' ? (
-          <ProjectsPanel user={user} onBusy={setBusy} initialCreate={startWizard} />
+          route.uuid
+            ? <ProjectPagePanel key={route.uuid} user={user} uuid={route.uuid} tab={route.tab} onBusy={setBusy} busy={busy} />
+            : <ProjectsPanel onBusy={setBusy} create={route.create} />
         ) : section === 'ownedDomains' && ownedDomainsEnabled ? (
           <OwnedDomainsPanel onBusy={setBusy} />
         ) : user.is_staff && catalogSections.includes(section) ? (

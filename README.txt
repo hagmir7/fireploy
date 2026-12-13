@@ -544,6 +544,10 @@ www/users/<user-id>/<project-slug>/ on cPanel or under LOCAL_WORKSPACE_ROOT
 locally. Set GIT_PROJECT_ROOT_HTTP_PROTECTED=True on cPanel after securing
 the project roots in the server configuration. See README.md for the server
 rule and how existing checkouts move on the next sync.
+The Projects page is /dashboard/projects. Each project uses
+/dashboard/projects/<uuid>, with separate deployment and settings routes.
+Run Django migrations before deploying the frontend so existing projects
+receive UUIDs. The project API still accepts its existing numeric IDs.
 Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
 project subdomains. cPanel points new addresses at the project directory itself
 under www/users/<user-id>/<project-slug>/. Keep private source and secrets out

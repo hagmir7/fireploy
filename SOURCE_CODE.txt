@@ -192,8 +192,9 @@ This section describes the accumulated implementation, independently of the roll
 | Provider integration | `backend/hosting/services/client.py`, `domains.py`, `subdomains.py`, `exceptions.py` | Reuse the cPanel session/client and service layer; credentials remain in the server environment. Preserve settings and user-authored service code when refactoring. |
 | Verified account workspaces | `backend/hosting/signals.py`, `services/workspace.py`, `management/commands/provision_workspace.py` | After email verification or an already-verified signup commits, create the empty `/home/sc4agha6919/www/users/<user-id>/` through cPanel File Manager. An optional `LOCAL_WORKSPACE_ROOT` creates the user directory locally for testing. Attempt both destinations independently and support retry with `manage.py provision_workspace <user-id>`. |
 | Hosting catalog and project records | `backend/hosting/models.py`, `views.py`, `serializers.py`, `migrations/0002_hosting_catalog_and_projects.py` | Catalog APIs are publicly readable with staff-only writes. Project creation assigns a stable per-owner workspace slug. Project and deployment records are scoped to their owner with staff access. Deployment creation records a pending request. Keep the incomplete per-user domain viewset off the router and preserve the staff domain endpoints and their cPanel aliases. |
-| Authenticated dashboard | `frontend/app/[locale]/dashboard/page.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and a separate device-local drafts screen. Staff additionally manage the catalog and shared cPanel resources. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
+| Authenticated dashboard | `frontend/app/[locale]/dashboard/[[...workspace]]/page.jsx`, `frontend/components/dashboard.jsx`, `frontend/components/hosting-workspace.jsx` | Load the protected profile and show the workspace overview, projects and device-local drafts on localized routes. Staff additionally manage the catalog and shared cPanel resources. Project routes use `/dashboard/projects/<uuid>` and tab paths. Use a compact title, fixed desktop sidebar, logical RTL offsets and one visible Fireploy logo. |
 | Catalog and project workspace | `frontend/components/management/catalog-panel.jsx`, `projects-panel.jsx`, `backend/hosting/serializers.py` | Staff manage categories, technologies and templates. Template writes can include `deploy_config` with `document_root` and `required_files`. Projects use a configured template and its technology with a public GitHub HTTPS source or a ZIP upload up to 100 MB. Keep build commands outside the dashboard. |
+| Project identifiers | `backend/hosting/models.py`, `backend/hosting/views.py`, `backend/hosting/migrations/0003_project_uuid.py`, `frontend/lib/workspace-routes.mjs` | Each project has a unique immutable UUID in API responses. Owner/staff detail routes and actions accept UUIDs and existing numeric IDs. Keep the numeric primary key for relationships and workspace slugs for filesystem paths. Apply migrations before releasing the UUID frontend. |
 | GitHub source sync | `backend/hosting/services/git_source.py`, `backend/hosting/views.py`, `frontend/components/management/projects-panel.jsx` | New Git projects attempt a checkout. An authorized `POST /api/projects/<id>/sync-source/` initializes an existing project or pulls with fast-forward semantics. Checkout locks serialize concurrent writes, and sync preserves local edits and reports the last synced commit. With `GIT_WORKSPACE_CHECKOUTS=True`, the Git checkout is the project folder itself at `<workspace>/<user-id>/<project-slug>/`. The next sync can relocate a private checkout into an empty folder or flatten a sole checkout from the previous nested layout. Keep workspace sources inaccessible over HTTP and keep sync separate from publishing. |
 | Default project domains | `backend/hosting/services/project_domains.py`, `backend/hosting/views.py`, project wizard and overview | `GET /api/projects/domain-options/` supplies the cPanel-hosted suffix. Project creation optionally reserves a unique `default_subdomain` and maps it directly to `www/users/<user-id>/<project-slug>/`. Require server-level protection when this folder holds a Git checkout. `POST /api/projects/<id>/retry-default-domain/` is owner/staff scoped and verifies the recorded document root before reporting the mapping active. DNS, TLS and publishing are separate. |
 | Project workflow and deployment logs | `frontend/components/management/project-wizard.jsx`, `projects-panel.jsx`, `deployments-panel.jsx` | The wizard chooses a template, source and name. Deployment records poll from three to ten seconds while pending or running. Display logs as plain text with ANSI escape sequences stripped. The live API queues deployments; the worker is unfinished. |
@@ -377,6 +378,7 @@ npm --prefix frontend run build
 
 | Date | Area | Change | Validation |
 | --- | --- | --- | --- |
+| 2026-12-13 | Dashboard routes, project API and migration, tests, guides, snapshot | Added section URLs and UUID project and tab URLs. Backfilled existing projects while preserving numeric API routes and owner/staff access. | Applied the local SQLite migration and preserved existing IDs and slugs. Verified unique UUIDs for two pre-existing projects in an isolated migration. All 66 Django tests, frontend lint, typecheck, unit tests, six Playwright cases and the cPanel build passed. Standalone browser checks covered direct links, refresh, French locale and malformed UUIDs. |
 | 2026-12-13 | Git storage diagnostics, translations, guide, snapshot | Report why Git could not use project storage and retain existing checkout status after a failed relocation. | Django system checks and all 66 tests passed, including protection, permissions and cross-filesystem cases. Frontend lint and unit tests passed. |
 | 2026-12-13 | Git checkout placement, cPanel settings, project demo, guides, snapshot | Clone directly into the existing project folder, support safe relocation of old checkouts, and require full project-root HTTP protection on cPanel. | Django system checks and all 65 tests passed. Git fixture covered relocation, local edits, conflicting files, repository identity and fast-forward pull. Frontend lint, unit tests and the project browser check passed. |
 | 2026-12-13 | Default project domains, wizard demo, guides, snapshot | Map new default project domains directly to their project directory and document the public-root layout. | Django system checks and all 64 tests passed. Frontend lint and the project browser check passed. The browser confirmed the hosting and domain paths match. |
@@ -386,7 +388,6 @@ npm --prefix frontend run build
 | 2026-12-13 | Git project API, dashboard, tests, guide, snapshot | Show the private Git checkout path in the project overview and label the hosting directory separately. | Verified both reported cPanel checkouts and their synced commit. Django system checks and all 63 tests passed, along with frontend lint, contract typecheck, unit tests, the Git clone/pull Playwright case, and the cPanel Webpack build. |
 | 2026-12-13 | GitHub source sync, project API and dashboard, tests, guides, snapshot | Clone public GitHub repositories into private Django storage on project creation. Add a retry for existing projects, fast-forward pulls and synced commit display. | The 63-test backend suite, targeted checkout and API regression tests, frontend lint, typecheck and unit tests, six Playwright scenarios and the WASM cPanel build passed. A real public GitHub clone and repeat sync passed. No migration was generated. |
 | 2026-12-13 | cPanel build script, API configuration, guides, snapshot | Made the cPanel build default to the live Django API at api.wecima.blog and the browser-facing /api path. | ESLint and the WASM Webpack build passed. The old deployed route manifest pointed to loopback. Verified the newly generated standalone manifest and a proxied request to live Django auth options returning HTTP 200. |
-| 2026-12-13 | Locale rules, cPanel test origin, browser test, guides, snapshot | Replaced absolute middleware rewrites and redirects with relative Next.js rules so cPanel listener ports stay internal. Documented building wecima.blog with the api.wecima.blog proxy destination. | ESLint, frontend unit tests, all five Playwright tests and WASM cPanel build passed. Local reverse-proxy checks passed in four locales, preserved queries and cookies, and reached live Django health and auth options. Public frontend redeployment remains pending. |
 ````
 
 FILE: AUTH_SETUP.txt
@@ -745,6 +746,8 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 | `NEXT_PUBLIC_WORKSPACE_DEMO` | Off | Development-only flag set by the demo script. |
 
 Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
+
+The workspace starts at `/dashboard`. Sections have their own URLs, including `/dashboard/projects`, `/dashboard/templates`, and `/dashboard/dns`. Projects use `/dashboard/projects/<uuid>`, with separate `/deployments` and `/settings` pages. Locale prefixes still apply. Apply the Django migrations before releasing the frontend so existing projects receive their permanent UUIDs.
 
 ### GitHub project sources
 
@@ -1384,6 +1387,10 @@ www/users/<user-id>/<project-slug>/ on cPanel or under LOCAL_WORKSPACE_ROOT
 locally. Set GIT_PROJECT_ROOT_HTTP_PROTECTED=True on cPanel after securing
 the project roots in the server configuration. See README.md for the server
 rule and how existing checkouts move on the next sync.
+The Projects page is /dashboard/projects. Each project uses
+/dashboard/projects/<uuid>, with separate deployment and settings routes.
+Run Django migrations before deploying the frontend so existing projects
+receive UUIDs. The project API still accepts its existing numeric IDs.
 Set PLATFORM_DOMAIN to a domain on the cPanel account to offer opt-in default
 project subdomains. cPanel points new addresses at the project directory itself
 under www/users/<user-id>/<project-slug>/. Keep private source and secrets out
@@ -2093,6 +2100,43 @@ class Migration(migrations.Migration):
     ]
 ```
 
+FILE: backend/hosting/migrations/0003_project_uuid.py
+```python
+# Generated by Django 5.2.20 on 2026-12-13 18:56
+
+import uuid
+from django.db import migrations, models
+
+
+def assign_project_uuids(apps, schema_editor):
+    projects = apps.get_model("main", "Project").objects.using(schema_editor.connection.alias)
+    while batch := list(projects.filter(uuid__isnull=True).order_by("pk")[:500]):
+        for project in batch:
+            project.uuid = uuid.uuid4()
+        projects.bulk_update(batch, ["uuid"])
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('main', '0002_hosting_catalog_and_projects'),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name='project',
+            name='uuid',
+            field=models.UUIDField(editable=False, null=True, unique=True),
+        ),
+        migrations.RunPython(assign_project_uuids, migrations.RunPython.noop),
+        migrations.AlterField(
+            model_name='project',
+            name='uuid',
+            field=models.UUIDField(default=uuid.uuid4, editable=False, unique=True),
+        ),
+    ]
+```
+
 FILE: backend/hosting/migrations/__init__.py
 ```python
 ```
@@ -2100,6 +2144,7 @@ FILE: backend/hosting/migrations/__init__.py
 FILE: backend/hosting/models.py
 ```python
 import secrets
+import uuid
 from pathlib import PurePosixPath
 
 from django.conf import settings
@@ -2181,6 +2226,7 @@ class Project(models.Model):
 
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="projects")
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     technology = models.ForeignKey(Technology, on_delete=models.PROTECT, related_name="projects")
     template = models.ForeignKey(
         Template,
@@ -2656,7 +2702,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = [
-            "id", "name", "slug", "owner", "technology", "technology_name",
+            "id", "uuid", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
             "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",
@@ -5222,6 +5268,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -5362,13 +5409,16 @@ class HostingManagementTests(TestCase):
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["owner"], self.member.pk)
+            self.assertEqual(UUID(project["uuid"]).version, 4)
             self.assertEqual(project["git_sync"], state)
             sync.assert_called_once()
             self.assertTrue((Path(root) / str(self.member.pk) / project["slug"]).is_dir())
-            path = f"/api/projects/{project['id']}/"
+            path = f"/api/projects/{project['uuid']}/"
+            self.assertEqual(self.client.get(f"/api/projects/{project['id']}/").json()["uuid"], project["uuid"])
             renamed = self.client.patch(path, {"name": "New name"}, format="json")
             self.assertEqual(renamed.status_code, 200, renamed.content)
             self.assertEqual(renamed.json()["slug"], project["slug"])
+            self.assertEqual(renamed.json()["uuid"], project["uuid"])
             self.assertEqual(self.client.post(f"{path}sync-source/").json(), state)
             self.assertEqual(sync.call_count, 2)
 
@@ -5915,6 +5965,7 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import (
     SAFE_METHODS,
     AllowAny,
@@ -6247,11 +6298,19 @@ class ProjectViewSet(ModelViewSet):
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]  # zip upload
+    lookup_value_regex = r"(?:[0-9]{1,19}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
 
     def get_queryset(self):
         qs = Project.objects.select_related("technology", "template").prefetch_related("domains")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
+
+    def get_object(self):
+        identifier = self.kwargs["pk"]
+        lookup = {"pk": identifier} if identifier.isdecimal() else {"uuid": identifier}
+        project = get_object_or_404(self.filter_queryset(self.get_queryset()), **lookup)
+        self.check_object_permissions(self.request, project)
+        return project
 
     def perform_create(self, serializer):
         label = serializer.validated_data.pop("default_subdomain", None)
@@ -7433,54 +7492,17 @@ export default function Page() {
 }
 ```
 
-FILE: frontend/app/[locale]/dashboard/page.jsx
+FILE: frontend/app/[locale]/dashboard/[[...workspace]]/page.jsx
 ```jsx
-"use client";
+import { notFound } from "next/navigation";
+import Dashboard from "@/components/dashboard";
+import { parseWorkspaceRoute } from "@/lib/workspace-routes.mjs";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { authRequest } from "@/lib/auth";
-import { useI18n } from "@/components/locale-provider";
-import HostingWorkspace from "@/components/hosting-workspace";
-
-export default function Dashboard() {
-  const { href, t } = useI18n();
-  const router = useRouter();
-  const [user, setUser] = useState(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const result = await authRequest("auth/session", { signal: controller.signal });
-        if (!result.meta?.is_authenticated) {
-          router.replace(href("/login"));
-          return;
-        }
-        const response = await fetch("/api/auth/profile", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error(t("dashboard.sessionError"));
-        const profile = await response.json();
-        if (!controller.signal.aborted) setUser(profile);
-      } catch (error) {
-        if (!controller.signal.aborted) setError(error.message);
-      }
-    }
-    load();
-    return () => controller.abort();
-  }, [router, attempt, href, t]);
-
-  return (
-    <main className="min-w-0 px-3 py-3 text-[15px] sm:px-4 lg:ps-[calc(14rem+1rem)] lg:pe-4">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight sm:text-xl">{t("dashboard.title")}</h1>
-      </header>
-      {error && <div role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">{error}<button className="ms-3 underline" onClick={() => { setError(""); setAttempt((value) => value + 1); }}>{t("common.retry")}</button></div>}
-      {!user ? <p className="mt-4 text-slate-500">{t("dashboard.loading")}</p> : <HostingWorkspace key={user.id} user={user} />}
-
-    </main>
-  );
+export default async function DashboardPage({ params }) {
+  const { workspace } = await params;
+  const route = parseWorkspaceRoute(workspace);
+  if (!route) notFound();
+  return <Dashboard route={route} />;
 }
 ```
 
@@ -8059,11 +8081,64 @@ export default function BrandLink({ className = "" }) {
 }
 ```
 
+FILE: frontend/components/dashboard.jsx
+```jsx
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { authRequest } from "@/lib/auth";
+import { useI18n } from "@/components/locale-provider";
+import HostingWorkspace from "@/components/hosting-workspace";
+
+export default function Dashboard({ route }) {
+  const { href, t } = useI18n();
+  const router = useRouter();
+  const [user, setUser] = useState(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const result = await authRequest("auth/session", { signal: controller.signal });
+        if (!result.meta?.is_authenticated) {
+          router.replace(href("/login"));
+          return;
+        }
+        const response = await fetch("/api/auth/profile", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error(t("dashboard.sessionError"));
+        const profile = await response.json();
+        if (!controller.signal.aborted) setUser(profile);
+      } catch (error) {
+        if (!controller.signal.aborted) setError(error.message);
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [router, attempt, href, t]);
+
+  return (
+    <main className="min-w-0 px-3 py-3 text-[15px] sm:px-4 lg:ps-[calc(14rem+1rem)] lg:pe-4">
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight sm:text-xl">{t("dashboard.title")}</h1>
+      </header>
+      {error && <div role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">{error}<button className="ms-3 underline" onClick={() => { setError(""); setAttempt((value) => value + 1); }}>{t("common.retry")}</button></div>}
+      {!user ? <p className="mt-4 text-slate-500">{t("dashboard.loading")}</p> : <HostingWorkspace key={user.id} user={user} route={route} />}
+
+    </main>
+  );
+}
+```
+
 FILE: frontend/components/hosting-workspace.jsx
 ```jsx
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import BrandLink from "@/components/brand-link";
 import {
   Boxes, ChevronRight, Database, Folder, FolderPen, FolderTree, Gauge, Globe2,
@@ -8079,24 +8154,23 @@ import DomainsPanel from './management/domains-panel'
 import ZonesPanel from './management/zones-panel'
 import MySQLPanel from './management/mysql-panel'
 import CatalogPanel from './management/catalog-panel'
-import ProjectsPanel from './management/projects-panel'
+import ProjectsPanel, { ProjectPagePanel } from './management/projects-panel'
 import OwnedDomainsPanel from './management/owned-domains-panel'
 import WorkspaceSummary from './management/workspace-summary'
 import { ownedDomainsEnabled } from '@/lib/hosting-api'
+import { dashboardPath } from '@/lib/workspace-routes.mjs'
 
 const catalogSections = ['templates', 'categories', 'technologies']
 const workspaceGroup = ['manage.workspaceGroup', [
   ['summary', Gauge], ['projects', Folder], ...(ownedDomainsEnabled ? [['ownedDomains', Globe2]] : []), ['drafts', FolderPen],
 ]]
 
-export default function HostingWorkspace({ user }) {
-  const { t } = useI18n()
-  const [section, setSection] = useState('summary')
+export default function HostingWorkspace({ user, route }) {
+  const { href, t } = useI18n()
+  const router = useRouter()
   const [busy, setBusy] = useState(false)
-  const [startWizard, setStartWizard] = useState(false)
   function go(next, create = false) {
-    setSection(next)
-    setStartWizard(create)
+    router.push(href(create ? '/dashboard/projects/new' : dashboardPath(next)))
   }
   const groups = user.is_staff
     ? [
@@ -8113,6 +8187,12 @@ export default function HostingWorkspace({ user }) {
         workspaceGroup,
       ]
     : [workspaceGroup]
+
+  const allowed = groups.some(([, items]) => items.some(([id]) => id === route.section))
+  const section = allowed ? route.section : 'summary'
+  useEffect(() => {
+    if (!allowed) router.replace(href('/dashboard'))
+  }, [allowed, href, router])
 
   return (
     <div className='mt-3 grid min-w-0 items-start gap-3 lg:block'>
@@ -8135,16 +8215,18 @@ export default function HostingWorkspace({ user }) {
                     <Button
                       key={id}
                       variant={section === id ? 'secondary' : 'ghost'}
-                      disabled={busy}
-                      aria-current={section === id ? 'page' : undefined}
-                      onClick={() => go(id)}
+                      asChild
                       className={`h-10 justify-start rounded-md px-2.5 text-sm font-normal sm:h-10 lg:w-full ${section === id ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
                     >
-                      <Icon className='size-4' />
-                      {t(`manage.${id}`)}
-                      {section === id && (
-                        <ChevronRight className='ms-auto hidden size-3.5 rtl:rotate-180 lg:block' />
-                      )}
+                      <Link href={href(dashboardPath(id))} aria-current={section === id ? 'page' : undefined}
+                        aria-disabled={busy || undefined} tabIndex={busy ? -1 : undefined}
+                        onClick={event => { if (busy) event.preventDefault() }}>
+                        <Icon className='size-4' />
+                        {t(`manage.${id}`)}
+                        {section === id && (
+                          <ChevronRight className='ms-auto hidden size-3.5 rtl:rotate-180 lg:block' />
+                        )}
+                      </Link>
                     </Button>
                   ))}
                 </div>
@@ -8188,7 +8270,9 @@ export default function HostingWorkspace({ user }) {
         ) : section === 'summary' ? (
           <WorkspaceSummary go={go} />
         ) : section === 'projects' ? (
-          <ProjectsPanel user={user} onBusy={setBusy} initialCreate={startWizard} />
+          route.uuid
+            ? <ProjectPagePanel key={route.uuid} user={user} uuid={route.uuid} tab={route.tab} onBusy={setBusy} busy={busy} />
+            : <ProjectsPanel onBusy={setBusy} create={route.create} />
         ) : section === 'ownedDomains' && ownedDomainsEnabled ? (
           <OwnedDomainsPanel onBusy={setBusy} />
         ) : user.is_staff && catalogSections.includes(section) ? (
@@ -9386,23 +9470,25 @@ FILE: frontend/components/management/projects-panel.jsx
 ```jsx
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Folder, GitPullRequest, LayoutGrid, List, Plus } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { hostingRequest, ownedDomainsEnabled } from "@/lib/hosting-api";
+import { hostingError, hostingRequest, ownedDomainsEnabled } from "@/lib/hosting-api";
 import { itemRoute, routes } from "@/lib/workspace-contract.mjs";
+import { dashboardPath, dashboardProjectPath } from "@/lib/workspace-routes.mjs";
 import { DomainAttachments } from "./owned-domains-panel";
 import DeploymentsPanel from "./deployments-panel";
 import ProjectWizard from "./project-wizard";
 import { CopyButton, StatusBadge, WorkspaceTabs } from "./workspace-controls";
 import { Confirm, Feedback, Input, ListState, Panel, ResourceSearch, useCollection, useOperation } from "./shared";
 
-function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) {
+function ProjectDetail({ project, user, tab, setTab, update, onBusy, busy, onRemove }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState(initialTab);
   const operation = useOperation(onBusy);
   const domains = useCollection(ownedDomainsEnabled && tab === "overview" ? routes.domains : null);
   const owner = project.owner ?? (user.is_staff ? null : user.id);
@@ -9410,7 +9496,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
 
   function syncSource() {
     operation.run(async notice => {
-      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}sync-source/`, { method: "POST" });
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.uuid)}sync-source/`, { method: "POST" });
       update({ ...project, git_sync: body });
       if (!body.error) {
         notice(t(body.revision === git?.revision ? "workspace.gitCurrent" : "workspace.gitUpdated"));
@@ -9420,7 +9506,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
 
   function retryDefaultDomain() {
     operation.run(async () => {
-      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.id)}retry-default-domain/`, { method: "POST" });
+      const { body } = await hostingRequest(`${itemRoute(routes.projects, project.uuid)}retry-default-domain/`, { method: "POST" });
       update(body);
     });
   }
@@ -9429,7 +9515,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
     event.preventDefault();
     const name = new FormData(event.currentTarget).get("name").trim();
     operation.run(async notice => {
-      const { body } = await hostingRequest(itemRoute(routes.projects, project.id), { method: "PATCH", data: { name } });
+      const { body } = await hostingRequest(itemRoute(routes.projects, project.uuid), { method: "PATCH", data: { name } });
       update(body);
       notice(t("manage.saved"));
     });
@@ -9437,7 +9523,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
 
   return <>
     <WorkspaceTabs values={["overview", "deployments", ...(ownedDomainsEnabled ? ["domains"] : []), "settings"]}
-      value={tab} setValue={setTab} disabled={operation.busy} />
+      value={tab} setValue={setTab} disabled={busy || operation.busy} />
     {tab === "overview" && <><dl className="grid gap-4 text-sm sm:grid-cols-2">
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.status")}</dt><dd><StatusBadge scope="project" status={project.status} /></dd></div>
       <div><dt className="mb-1 text-muted-foreground">{t("workspace.template")}</dt><dd dir="auto">{project.template_name || project.technology_name}</dd></div>
@@ -9487,7 +9573,7 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
       {git?.error && <p role="alert" className="text-sm text-destructive">{t(`workspace.gitSyncError.${git.error}`)}</p>}
     </section>}
     <Feedback operation={operation} /></>}
-    {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy={initialTab === "deployments"} onBusy={onBusy} />}
+    {tab === "deployments" && <DeploymentsPanel project={project.id} autoDeploy onBusy={onBusy} />}
     {tab === "domains" && <DomainAttachments project={project.id} onBusy={onBusy} />}
     {tab === "settings" && <div className="max-w-lg space-y-4">
       <form onSubmit={rename}><fieldset disabled={operation.busy} className="space-y-3">
@@ -9503,47 +9589,72 @@ function ProjectDetail({ project, user, initialTab, update, onBusy, onRemove }) 
   </>;
 }
 
-export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
-  const { t } = useI18n();
+export function ProjectPagePanel({ user, uuid, tab, onBusy, busy }) {
+  const { href, t } = useI18n();
+  const router = useRouter();
+  const path = itemRoute(routes.projects, uuid);
+  const operation = useOperation(onBusy);
+  const [project, setProject] = useState(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [removing, setRemoving] = useState(false);
+  const shownTab = tab === "domains" && !ownedDomainsEnabled ? "overview" : tab;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    hostingRequest(path, { signal: controller.signal }).then(({ body }) => {
+      if (!controller.signal.aborted) setProject(body);
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(hostingError(error, t));
+    });
+    return () => controller.abort();
+  }, [path, attempt, t]);
+
+  function remove() {
+    setRemoving(false);
+    operation.run(async () => {
+      await hostingRequest(path, { method: "DELETE" });
+      router.replace(href(dashboardPath("projects")));
+    });
+  }
+
+  return <Panel title={project?.name || t("manage.projects")} description={t("workspace.description")} icon={Folder}
+    actions={<Button size="sm" variant="outline" asChild>
+      <Link href={href(dashboardPath("projects"))} aria-disabled={busy || undefined} tabIndex={busy ? -1 : undefined}
+        onClick={event => { if (busy) event.preventDefault(); }}>{t("contract.back")}</Link>
+    </Button>}>
+    {error ? <div role="alert" className="space-y-2">
+      <p>{error}</p>
+      <Button size="sm" variant="outline" onClick={() => { setError(""); setAttempt(value => value + 1); }}>{t("common.retry")}</Button>
+    </div> : project ? <ProjectDetail project={project} user={user} tab={shownTab}
+      setTab={next => router.push(href(dashboardProjectPath(uuid, next)))}
+      update={setProject} onBusy={onBusy} busy={busy} onRemove={() => setRemoving(true)} /> :
+      <p role="status">{t("manage.loading")}</p>}
+    <Feedback operation={operation} />
+    {removing && <Confirm target={project.name} descriptionKey="contract.filesRemain" busy={operation.busy}
+      onCancel={() => setRemoving(false)} onConfirm={remove} />}
+  </Panel>;
+}
+
+export default function ProjectsPanel({ onBusy, create = false }) {
+  const { href, t } = useI18n();
+  const router = useRouter();
   const projects = useCollection(routes.projects);
   const operation = useOperation(onBusy);
-  const [wizard, setWizard] = useState(initialCreate);
-  const [selected, setSelected] = useState(null);
-  const [fromWizard, setFromWizard] = useState(false);
-  const [removing, setRemoving] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [layout, setLayout] = useState("list");
   const rows = projects.rows.filter(row => (!status || row.status === status) && [row.name, row.template_name, row.technology_name]
     .some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
 
-  function open(row) {
-    operation.run(async () => {
-      const { body } = await hostingRequest(itemRoute(routes.projects, row.id));
-      setFromWizard(false);
-      setSelected(body);
-    });
-  }
-
-  function remove() {
-    setRemoving(false);
-    operation.run(async notice => {
-      await hostingRequest(itemRoute(routes.projects, selected.id), { method: "DELETE" });
-      notice(t("manage.deleted"));
-      setSelected(null);
-      projects.refresh();
-    });
-  }
-
-  return <Panel title={selected?.name || t("manage.projects")} description={t("workspace.description")}
-    icon={Folder} collection={selected ? undefined : projects} busy={operation.busy}
-    actions={selected ? <Button size="sm" variant="outline" disabled={operation.busy}
-      onClick={() => { setSelected(null); projects.refresh(); }}>{t("contract.back")}</Button> :
-      <Button size="sm" disabled={operation.busy} onClick={() => { operation.reset(); setWizard(true); }}>
+  return <Panel title={t("manage.projects")} description={t("workspace.description")}
+    icon={Folder} collection={projects} busy={operation.busy}
+    actions={<Button size="sm" disabled={operation.busy} onClick={() => {
+      operation.reset();
+      router.push(href("/dashboard/projects/new"));
+    }}>
         <Plus aria-hidden="true" />{t("workspace.create")}
       </Button>}>
-    {selected ? <ProjectDetail key={selected.id} project={selected} user={user} initialTab={fromWizard ? "deployments" : "overview"}
-      update={setSelected} onBusy={onBusy} onRemove={() => setRemoving(true)} /> : <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <ResourceSearch value={search} onChange={setSearch} />
         <div className="w-36"><NativeSelect aria-label={t("workspace.status")} value={status} onChange={event => setStatus(event.target.value)}>
@@ -9560,8 +9671,9 @@ export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
         {!rows.length ? <p className="border-t py-6 text-center text-sm text-muted-foreground">{t("manage.noMatches")}</p> :
           layout === "cards" ? <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map(row => <li key={row.id} className="min-w-0 space-y-2 rounded-md border p-3">
-              <Button variant="link" size="sm" className="h-auto whitespace-normal break-all p-0"
-                disabled={operation.busy} onClick={() => open(row)}><bdi>{row.name}</bdi></Button>
+              <Button variant="link" size="sm" className="h-auto whitespace-normal break-all p-0" asChild>
+                <Link href={href(dashboardProjectPath(row.uuid))}><bdi>{row.name}</bdi></Link>
+              </Button>
               <p dir="auto" className="text-sm text-muted-foreground">{row.template_name || row.technology_name}</p>
               <StatusBadge scope="project" status={row.status} />
             </li>)}
@@ -9570,8 +9682,9 @@ export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
           </TableRow></TableHeader><TableBody>
             {rows.map(row => <TableRow key={row.id}>
               <TableCell className="whitespace-normal">
-                <Button variant="link" size="sm" disabled={operation.busy} className="h-auto whitespace-normal p-0"
-                  onClick={() => open(row)}><bdi className="break-all">{row.name}</bdi></Button>
+                <Button variant="link" size="sm" className="h-auto whitespace-normal p-0" asChild>
+                  <Link href={href(dashboardProjectPath(row.uuid))}><bdi className="break-all">{row.name}</bdi></Link>
+                </Button>
                 <p className="mt-1 break-words text-xs text-muted-foreground" dir="auto">{row.template_name || row.technology_name}</p>
               </TableCell>
               <TableCell>{t(`workspace.${row.source_type}`)}</TableCell>
@@ -9579,12 +9692,12 @@ export default function ProjectsPanel({ user, onBusy, initialCreate = false }) {
             </TableRow>)}
           </TableBody></Table>}
       </ListState>
-    </>}
-    {wizard ? <ProjectWizard operation={operation} onClose={() => setWizard(false)} onCreated={project => {
-      setWizard(false); setFromWizard(project.source_type !== "git"); setSelected(project);
+    {create ? <ProjectWizard operation={operation} onClose={() => {
+      operation.reset();
+      router.replace(href(dashboardPath("projects")));
+    }} onCreated={project => {
+      router.replace(href(dashboardProjectPath(project.uuid, project.source_type === "git" ? "overview" : "deployments")));
     }} /> : <Feedback operation={operation} />}
-    {removing && <Confirm target={selected.name} descriptionKey="contract.filesRemain" busy={operation.busy}
-      onCancel={() => setRemoving(false)} onConfirm={remove} />}
   </Panel>;
 }
 ```
@@ -9974,11 +10087,13 @@ import { authRequest } from "@/lib/auth";
 import { useI18n } from "@/components/locale-provider";
 import LanguageSwitcher from "@/components/language-switcher";
 import AccountMenu from "@/components/account-menu";
+import { stripLocale } from "@/lib/i18n/routing.mjs";
 
 export default function Navigation() {
   const pathname = usePathname();
   const { href, t } = useI18n();
-  const inDashboard = pathname.endsWith("/dashboard");
+  const path = stripLocale(pathname);
+  const inDashboard = path === "/dashboard" || path.startsWith("/dashboard/");
   const [user, setUser] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -11877,6 +11992,47 @@ export function usePolling(active, task, delay) {
 }
 ```
 
+FILE: frontend/lib/workspace-routes.mjs
+```javascript
+const sections = {
+  projects: "projects",
+  "my-domains": "ownedDomains",
+  drafts: "drafts",
+  templates: "templates",
+  categories: "categories",
+  technologies: "technologies",
+  domains: "domains",
+  subdomains: "subdomains",
+  dns: "zones",
+  mysql: "mysql",
+};
+
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const projectTabs = ["overview", "deployments", "domains", "settings"];
+
+export function dashboardPath(section = "summary") {
+  const segment = Object.keys(sections).find(key => sections[key] === section);
+  return segment ? `/dashboard/${segment}` : "/dashboard";
+}
+
+export function dashboardProjectPath(uuid, tab = "overview") {
+  const project = `${dashboardPath("projects")}/${uuid}`;
+  return tab === "overview" ? project : `${project}/${tab}`;
+}
+
+export function parseWorkspaceRoute(parts = []) {
+  const [segment, identifier, tab = "overview"] = parts;
+  if (parts.length === 0) return { section: "summary" };
+  if (!Object.hasOwn(sections, segment)) return null;
+  const section = sections[segment];
+  if (parts.length === 1) return { section };
+  if (section !== "projects" || parts.length > 3) return null;
+  if (identifier === "new" && parts.length === 2) return { section, create: true };
+  if (!uuidPattern.test(identifier) || !projectTabs.includes(tab)) return null;
+  return { section, uuid: identifier.toLowerCase(), tab };
+}
+```
+
 FILE: frontend/lib/workspace-schema.mjs
 ```javascript
 import { z } from "zod";
@@ -11889,7 +12045,7 @@ const template = catalog.extend({
 });
 const gitSync = z.object({ revision: z.string(), error: z.string(), checkout: z.string().optional() });
 const project = name.extend({
-  slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
+  uuid: z.uuid(), slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
@@ -13710,6 +13866,7 @@ export function createDemoHandlers({ staff = false } = {}) {
   const missing = () => fail(404, "Resource not found.");
   const nextId = () => ++sequence;
   const find = (rows, id) => rows.find(row => String(row.id) === String(id));
+  const findProject = identifier => projects.find(row => row.uuid === identifier || String(row.id) === String(identifier));
   const drop = (rows, row) => rows.splice(rows.indexOf(row), 1);
   const byName = (rows, data, id) => rows.some(row => row.name === data.name && row.id !== id);
   const configDefault = { force_https: true, www_redirect: "keep", redirect_url: "", php_version: "" };
@@ -13816,7 +13973,7 @@ export function createDemoHandlers({ staff = false } = {}) {
         return json({ default_subdomain: ["Choose another subdomain."] }, 400);
       }
       const id = nextId();
-      const row = { id, name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
+      const row = { id, uuid: crypto.randomUUID(), name: data.name, slug: `project-${id}`, owner: user.id, technology: template.technology,
         template: template.id, source_type: data.source_type, source_archive: data.source_archive?.name || null,
         git_url: data.git_url || "", git_branch: data.git_branch || "main", domain, status: "draft",
         docroot: domain ? `www/users/${user.id}/project-${id}` : "",
@@ -13829,14 +13986,14 @@ export function createDemoHandlers({ staff = false } = {}) {
       return json(projectRow(row), 201);
     }),
     http.post("/api/projects/:id/sync-source/", ({ params }) => {
-      const row = find(projects, params.id);
+      const row = findProject(params.id);
       if (!row) return missing();
       if (row.source_type !== "git") return fail(400, "Only Git projects can sync source code.");
       row.git_sync = { ...row.git_sync, revision: "a11ce002".padEnd(40, "0"), error: "" };
       return json(row.git_sync);
     }),
     http.all("/api/projects/:id/", async ({ params, request }) => {
-      const row = find(projects, params.id);
+      const row = findProject(params.id);
       if (!row) return missing();
       if (request.method === "DELETE") {
         drop(projects, row);
@@ -23790,7 +23947,7 @@ FILE: frontend/tests/browser/workspace.spec.mjs
 import { expect, test } from "@playwright/test";
 
 async function activeDomain(page, name) {
-  await page.getByRole("button", { name: "My domains", exact: true }).click();
+  await page.getByRole("link", { name: "My domains", exact: true }).click();
   await page.getByRole("button", { name: "Add domain", exact: true }).click();
   const editor = page.getByRole("dialog");
   await editor.getByRole("textbox", { name: "Domain name", exact: true }).fill(name);
@@ -23822,6 +23979,7 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
   await wizard.getByLabel("Project name").fill("Demo project");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Demo project" })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[0-9a-f-]{36}\/deployments$/);
   await page.getByRole("button", { name: "Deploy now" }).click();
   const logs = page.getByLabel("Deployment logs");
   await expect(logs).toContainText("Preparing workspace", { timeout: 20_000 });
@@ -23845,12 +24003,19 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(wizard.getByText("git-demo.sites.example.test", { exact: true })).toBeVisible();
   await wizard.getByLabel("Default project domain").fill("testwebsite");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[0-9a-f-]{36}$/);
+  const projectUrl = page.url();
   await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText(/^www\/users\/\d+\/project-\d+$/)).toHaveCount(3);
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
   const checkout = page.getByRole("button", { name: "Copy Git checkout path" });
   await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();
+  await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(`${projectUrl}/settings`);
+  await page.goBack();
+  await expect(page).toHaveURL(projectUrl);
   await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
   await expect(checkout).toBeVisible();
 });
@@ -23882,7 +24047,8 @@ test("staff catalog is usable in a mobile RTL dashboard", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/ar/dashboard?demo=staff");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await page.getByRole("button", { name: "الفئات", exact: true }).click();
+  await page.getByRole("link", { name: "الفئات", exact: true }).click();
+  await expect(page).toHaveURL(/\/ar\/dashboard\/categories$/);
   await page.getByRole("button", { name: "فئة جديدة", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("الاسم", { exact: true }).fill("تطبيقات الويب");

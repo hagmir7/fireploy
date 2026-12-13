@@ -31,6 +31,8 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override th
 
 Backend cPanel credentials stay in `backend/.env`. Set `LOCAL_WORKSPACE_ROOT` there to enable a local copy of workspace directories. The backend and API limitations are listed in [BACKEND_GAPS.md](BACKEND_GAPS.md).
 
+The workspace starts at `/dashboard`. Sections have their own URLs, including `/dashboard/projects`, `/dashboard/templates`, and `/dashboard/dns`. Projects use `/dashboard/projects/<uuid>`, with separate `/deployments` and `/settings` pages. Locale prefixes still apply. Apply the Django migrations before releasing the frontend so existing projects receive their permanent UUIDs.
+
 ### GitHub project sources
 
 Create a project using a public GitHub HTTPS URL and a branch. Fireploy clones the source on the Django host. In **Projects → Overview**, use **Clone repository** to retry or initialize an existing project, and **Pull changes** to advance its checkout. The commit shown is the latest successfully synced revision.

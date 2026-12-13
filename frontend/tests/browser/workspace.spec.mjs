@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 async function activeDomain(page, name) {
-  await page.getByRole("button", { name: "My domains", exact: true }).click();
+  await page.getByRole("link", { name: "My domains", exact: true }).click();
   await page.getByRole("button", { name: "Add domain", exact: true }).click();
   const editor = page.getByRole("dialog");
   await editor.getByRole("textbox", { name: "Domain name", exact: true }).fill(name);
@@ -33,6 +33,7 @@ test("ZIP project, deployment polling, and plain-text logs", async ({ page }) =>
   await wizard.getByLabel("Project name").fill("Demo project");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Demo project" })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[0-9a-f-]{36}\/deployments$/);
   await page.getByRole("button", { name: "Deploy now" }).click();
   const logs = page.getByLabel("Deployment logs");
   await expect(logs).toContainText("Preparing workspace", { timeout: 20_000 });
@@ -56,12 +57,19 @@ test("Git projects display the cloned commit and pull changes", async ({ page })
   await expect(wizard.getByText("git-demo.sites.example.test", { exact: true })).toBeVisible();
   await wizard.getByLabel("Default project domain").fill("testwebsite");
   await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[0-9a-f-]{36}$/);
+  const projectUrl = page.url();
   await expect(page.getByText("testwebsite.sites.example.test", { exact: true })).toBeVisible();
   await expect(page.getByText(/^www\/users\/\d+\/project-\d+$/)).toHaveCount(3);
   await expect(page.getByText("a11ce001", { exact: true })).toBeVisible();
   const checkout = page.getByRole("button", { name: "Copy Git checkout path" });
   await expect(checkout).toBeVisible();
   await page.getByRole("button", { name: "Pull changes" }).click();
+  await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(`${projectUrl}/settings`);
+  await page.goBack();
+  await expect(page).toHaveURL(projectUrl);
   await expect(page.getByText("a11ce002", { exact: true })).toBeVisible();
   await expect(checkout).toBeVisible();
 });
@@ -93,7 +101,8 @@ test("staff catalog is usable in a mobile RTL dashboard", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/ar/dashboard?demo=staff");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await page.getByRole("button", { name: "الفئات", exact: true }).click();
+  await page.getByRole("link", { name: "الفئات", exact: true }).click();
+  await expect(page).toHaveURL(/\/ar\/dashboard\/categories$/);
   await page.getByRole("button", { name: "فئة جديدة", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("الاسم", { exact: true }).fill("تطبيقات الويب");

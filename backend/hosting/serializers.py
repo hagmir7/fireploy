@@ -208,7 +208,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = [
-            "id", "name", "slug", "owner", "technology", "technology_name",
+            "id", "uuid", "name", "slug", "owner", "technology", "technology_name",
             "template", "template_name",
             "source_type", "source_archive", "git_url", "git_branch", "git_sync",
             "domain", "docroot", "default_subdomain", "default_domain_status", "status", "created_at", "updated_at",

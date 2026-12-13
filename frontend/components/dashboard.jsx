@@ -6,7 +6,7 @@ import { authRequest } from "@/lib/auth";
 import { useI18n } from "@/components/locale-provider";
 import HostingWorkspace from "@/components/hosting-workspace";
 
-export default function Dashboard() {
+export default function Dashboard({ route }) {
   const { href, t } = useI18n();
   const router = useRouter();
   const [user, setUser] = useState(null);
@@ -40,7 +40,7 @@ export default function Dashboard() {
         <h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight sm:text-xl">{t("dashboard.title")}</h1>
       </header>
       {error && <div role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-red-700">{error}<button className="ms-3 underline" onClick={() => { setError(""); setAttempt((value) => value + 1); }}>{t("common.retry")}</button></div>}
-      {!user ? <p className="mt-4 text-slate-500">{t("dashboard.loading")}</p> : <HostingWorkspace key={user.id} user={user} />}
+      {!user ? <p className="mt-4 text-slate-500">{t("dashboard.loading")}</p> : <HostingWorkspace key={user.id} user={user} route={route} />}
 
     </main>
   );

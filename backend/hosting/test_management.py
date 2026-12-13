@@ -2,6 +2,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -142,13 +143,16 @@ class HostingManagementTests(TestCase):
             self.assertEqual(response.status_code, 201, response.content)
             project = response.json()
             self.assertEqual(project["owner"], self.member.pk)
+            self.assertEqual(UUID(project["uuid"]).version, 4)
             self.assertEqual(project["git_sync"], state)
             sync.assert_called_once()
             self.assertTrue((Path(root) / str(self.member.pk) / project["slug"]).is_dir())
-            path = f"/api/projects/{project['id']}/"
+            path = f"/api/projects/{project['uuid']}/"
+            self.assertEqual(self.client.get(f"/api/projects/{project['id']}/").json()["uuid"], project["uuid"])
             renamed = self.client.patch(path, {"name": "New name"}, format="json")
             self.assertEqual(renamed.status_code, 200, renamed.content)
             self.assertEqual(renamed.json()["slug"], project["slug"])
+            self.assertEqual(renamed.json()["uuid"], project["uuid"])
             self.assertEqual(self.client.post(f"{path}sync-source/").json(), state)
             self.assertEqual(sync.call_count, 2)
 

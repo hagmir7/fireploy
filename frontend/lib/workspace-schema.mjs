@@ -8,7 +8,7 @@ const template = catalog.extend({
 });
 const gitSync = z.object({ revision: z.string(), error: z.string(), checkout: z.string().optional() });
 const project = name.extend({
-  slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
+  uuid: z.uuid(), slug: z.string().optional(), owner: id.optional(), technology: id, technology_name: z.string(),
   template: id.nullable(), template_name: z.string().nullish(), source_type: z.enum(["upload", "git"]),
   source_archive: z.string().nullable(), git_url: z.string(), git_branch: z.string(), domain: z.string(),
   docroot: z.string(), status: z.enum(["draft", "active", "archived"]),
